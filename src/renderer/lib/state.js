@@ -151,12 +151,40 @@
 
   /* ── WebRTC: конфигурация и ожидание ICE ── */
 
-  SL.pcConfig = () => ({
-    sdpSemantics: 'unified-plan',
-    iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
-    iceCandidatePoolSize: 2,
-    bundlePolicy: 'max-bundle',
-  });
+  SL.pcConfig = () => {
+    const customStun = String(SL.settings.stunUrl || '')
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    const iceServers = [
+      {
+        urls: customStun.length
+          ? customStun
+          : ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
+      },
+    ];
+
+    const turn = SL.settings.turn || {};
+    if (turn.url) {
+      iceServers.push({
+        urls: String(turn.url)
+          .split(',')
+          .map((u) => u.trim())
+          .filter(Boolean),
+        username: turn.username || undefined,
+        credential: turn.credential || undefined,
+      });
+    }
+
+    return {
+      sdpSemantics: 'unified-plan',
+      iceServers,
+      // Через VPN/DPI иногда проходит только TURN-релей — включается в настройках.
+      iceTransportPolicy: SL.settings.forceRelay ? 'relay' : 'all',
+      iceCandidatePoolSize: 2,
+      bundlePolicy: 'max-bundle',
+    };
+  };
 
   SL.waitIce = (pc, timeoutMs = 3000) =>
     new Promise((resolve) => {

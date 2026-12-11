@@ -12,6 +12,7 @@
   let sourceName = '';
   let preset = '1080p60';
   let wantAudio = false;
+  let sourceKind = 'screen';
   let viewers = new Map(); // vid -> { vid, nick, pc, stat, joined }
   let statsTimer = null;
   let meterTimer = null;
@@ -91,7 +92,8 @@
     params.encodings[0].maxFramerate = P.fps;
     params.encodings[0].scaleResolutionDownBy = 1;
     // Скриншот/текст: важнее сохранить разрешение, чем плавность.
-    params.degradationPreference = 'maintain-resolution';
+    // Камера: наоборот — держим плавность движения.
+    params.degradationPreference = sourceKind === 'camera' ? 'maintain-framerate' : 'maintain-resolution';
     try {
       await sender.setParameters(params);
       return true;
@@ -313,6 +315,30 @@
     return !!(stream && stream.getAudioTracks().length);
   }
 
+  async function captureCamera(deviceId, presetKey) {
+    const P = SL.PRESETS[presetKey] || SL.PRESETS['1080p60'];
+    const media = await navigator.mediaDevices.getUserMedia({
+      video: {
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        width: { ideal: Math.min(P.w, 1920) },
+        height: { ideal: Math.min(P.h, 1080) },
+        frameRate: { ideal: Math.min(P.fps, 60), max: 60 },
+      },
+      audio: false,
+    });
+    const track = media.getVideoTracks()[0];
+    if (!track) throw new Error('камера недоступна');
+    track.contentHint = 'motion';
+    track.addEventListener('ended', () => {
+      if (stream && stream.getVideoTracks().includes(track)) {
+        SL.toast('Камера отключена', 'warn');
+        SL.Host.stop();
+      }
+    });
+    sourceName = deviceId ? track.label || 'Камера' : track.label || 'Камера';
+    return media;
+  }
+
   async function capture(sourceId, name) {
     const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
     await window.sl.selectSource(sourceId, wantAudio);
@@ -361,6 +387,9 @@
     get sourceName() {
       return sourceName;
     },
+    get kind() {
+      return sourceKind;
+    },
     get preset() {
       return preset;
     },
@@ -383,9 +412,14 @@
     async start(opts = {}) {
       if (stream) this.stop();
       preset = SL.PRESETS[opts.preset] ? opts.preset : '1080p60';
-      wantAudio = !!opts.withAudio && SL.info.audioLoopback !== false;
+      sourceKind = opts.kind === 'camera' ? 'camera' : 'screen';
+      wantAudio = sourceKind === 'screen' && !!opts.withAudio && SL.info.audioLoopback !== false;
 
-      stream = await capture(opts.sourceId, opts.sourceName);
+      if (sourceKind === 'camera') {
+        stream = await captureCamera(opts.deviceId, preset);
+      } else {
+        stream = await capture(opts.sourceId, opts.sourceName);
+      }
       startMeter();
       notify();
 
@@ -405,13 +439,22 @@
       }
 
       startStats();
+      try {
+        window.sl.setShareState(true);
+      } catch {
+        /* ignore */
+      }
       notify();
       return { code, codeText: SL.formatCode(code) };
     },
 
     async switchSource(opts = {}) {
       if (!stream) throw new Error('демонстрация не запущена');
-      const next = await capture(opts.sourceId, opts.sourceName);
+      sourceKind = opts.kind === 'camera' ? 'camera' : 'screen';
+      const next =
+        sourceKind === 'camera'
+          ? await captureCamera(opts.deviceId, preset)
+          : await capture(opts.sourceId, opts.sourceName);
       const nextVideo = next.getVideoTracks()[0];
       if (!nextVideo) throw new Error('система не отдала видеопоток');
 
@@ -480,6 +523,11 @@
       code = null;
       sourceName = '';
       selfId = null;
+      try {
+        window.sl.setShareState(false);
+      } catch {
+        /* ignore */
+      }
       notify();
     },
   };

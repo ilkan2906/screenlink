@@ -8,6 +8,10 @@ const {
   shell,
   screen,
   clipboard,
+  Tray,
+  Menu,
+  nativeImage,
+  Notification,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -37,6 +41,56 @@ function trace(...parts) {
 
 let mainWindow = null;
 let pick = { sourceId: null, audio: true }; // выбор пользователя из нашего пикера
+let tray = null;
+let sharingActive = false;
+let isQuitting = false;
+let trayHintShown = false;
+
+const showWindow = () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createWindow({ show: true });
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+};
+
+const sendToRenderer = (channel, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+};
+
+function updateTray() {
+  if (!tray) return;
+  tray.setToolTip(sharingActive ? 'ScreenLink — демонстрация идёт' : 'ScreenLink');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Открыть ScreenLink', click: showWindow },
+      { label: sharingActive ? '● Демонстрация идёт' : 'Демонстрация выключена', enabled: false },
+      { type: 'separator' },
+      { label: 'Остановить демонстрацию', enabled: sharingActive, click: () => sendToRenderer('tray:stop-share') },
+      { type: 'separator' },
+      {
+        label: 'Выход',
+        click: () => {
+          isQuitting = true;
+          sendToRenderer('tray:quit');
+          setTimeout(() => app.quit(), 250);
+        },
+      },
+    ]),
+  );
+}
+
+function createTray() {
+  if (tray) return tray;
+  const image = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', 'icon.png'));
+  tray = new Tray(image.resize({ width: 16, height: 16 }));
+  tray.on('click', showWindow);
+  tray.on('double-click', showWindow);
+  updateTray();
+  return tray;
+}
 
 app.setAppUserModelId('ru.screenlink.app');
 
@@ -192,6 +246,26 @@ function createWindow(opts = {}) {
     if (opts.show !== false) win.show();
   });
 
+  // Закрытие окна = сворачивание в трей: демонстрация продолжает работать.
+  win.on('close', (event) => {
+    if (isTesting || isQuitting) return;
+    const closeToTray = settings.read().closeToTray !== false;
+    if (!closeToTray) return;
+    event.preventDefault();
+    win.hide();
+    if (!trayHintShown && sharingActive) {
+      trayHintShown = true;
+      try {
+        new Notification({
+          title: 'ScreenLink работает в фоне',
+          body: 'Демонстрация продолжается. Вернуться — клик по иконке в трее.',
+        }).show();
+      } catch {
+        /* уведомления могут быть выключены в системе */
+      }
+    }
+  });
+
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -231,6 +305,27 @@ function registerIpc() {
   ipcMain.handle('app:copy', (_e, text) => {
     clipboard.writeText(String(text == null ? '' : text));
     return true;
+  });
+
+  ipcMain.on('share:state', (_e, sharing) => {
+    sharingActive = !!sharing;
+    updateTray();
+  });
+
+  ipcMain.handle('app:autostart', (_e, enable) => {
+    const wanted = !!enable;
+    const options = { openAtLogin: wanted, args: ['--hidden'] };
+    if (process.platform === 'win32' && !app.isPackaged) {
+      // В dev-режиме путь указывает на electron.exe — просто сообщаем об этом.
+      return { openAtLogin: false, dev: true };
+    }
+    app.setLoginItemSettings(options);
+    return { openAtLogin: app.getLoginItemSettings().openAtLogin };
+  });
+
+  ipcMain.handle('app:getAutostart', () => {
+    if (process.platform === 'win32' && !app.isPackaged) return { openAtLogin: false, dev: true };
+    return { openAtLogin: app.getLoginItemSettings().openAtLogin };
   });
 
   ipcMain.handle('window:fullscreen', (event, flag) => {
@@ -331,6 +426,9 @@ async function runUiShot(win) {
     result.picker = await win.webContents.executeJavaScript('SL.test.uiPicker()', true);
     await shot('ui-picker');
 
+    result.camera = await win.webContents.executeJavaScript('SL.test.uiCamera()', true);
+    await shot('ui-camera');
+
     result.share = await win.webContents.executeJavaScript('SL.test.uiShare()', true);
     await shot('ui-share');
 
@@ -353,6 +451,8 @@ async function runE2E() {
   for (let i = 0; i < 5; i++) code += ALPHA[Math.floor(Math.random() * ALPHA.length)];
   const presetArg = argv.find((a) => a.startsWith('--preset='));
   const preset = presetArg ? presetArg.slice('--preset='.length) : '720p30';
+  const sourceArg = argv.find((a) => a.startsWith('--source='));
+  const source = sourceArg ? sourceArg.slice('--source='.length) : 'screen';
   const dir = testDir();
 
   const shot = async (win, name) => {
@@ -483,14 +583,21 @@ app.whenReady().then(async () => {
   }
 
   updater.init(() => mainWindow);
-  mainWindow = createWindow({ show: true });
-  mainWindow.webContents.once('did-finish-load', () => mainWindow.show());
+
+  const hidden = argv.includes('--hidden');
+  mainWindow = createWindow({ show: !hidden });
+  if (!hidden) mainWindow.webContents.once('did-finish-load', () => mainWindow.show());
+  createTray();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createWindow({ show: true });
     }
   });
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
 });
 
 app.on('window-all-closed', () => {

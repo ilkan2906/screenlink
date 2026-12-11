@@ -227,6 +227,7 @@
           <div class="seg" id="picker-tabs">
             <button class="seg-btn is-active" data-kind="screen">Экраны</button>
             <button class="seg-btn" data-kind="window">Окна</button>
+            <button class="seg-btn" data-kind="camera">Камера</button>
           </div>
           <button class="icon-btn" id="btn-refresh" title="Обновить список">
             <svg class="ic"><use href="#i-refresh" /></svg>
@@ -246,6 +247,23 @@
         </div>
 
         <div class="grid" id="picker-grid"></div>
+
+        <div class="camera-pane" id="picker-camera" hidden>
+          <div class="cam-preview">
+            <video id="cam-preview-video" autoplay muted playsinline></video>
+            <span class="cam-preview-note" id="cam-preview-note">Предпросмотр камеры</span>
+          </div>
+          <div class="cam-side">
+            <label class="field">
+              <span class="field-label">Устройство</span>
+              <select class="input select" id="picker-camera-device"></select>
+            </label>
+            <p class="panel-note">
+              Камера передаётся как отдельный источник — как демонстрация себя. Звук микрофона
+              пока не передаётся, только ваша картинка.
+            </p>
+          </div>
+        </div>
 
         <div class="modal-foot">
           <span class="muted" id="picker-hint">Выбери экран или окно</span>
@@ -285,12 +303,31 @@
             <span>Захватывать звук системы</span>
           </label>
 
+          <label class="check">
+            <input type="checkbox" id="set-tray" />
+            <span>Сворачивать в трей при закрытии (демонстрация продолжается)</span>
+          </label>
+
+          <label class="check">
+            <input type="checkbox" id="set-autostart" />
+            <span>Запускать при входе в Windows</span>
+          </label>
+
+          <label class="check">
+            <input type="checkbox" id="set-relay" />
+            <span>Только через TURN (если сеть режет прямое соединение)</span>
+          </label>
+
           <details class="advanced">
             <summary>Сервер сигнализации (для продвинутых)</summary>
             <div class="form-grid">
               <label class="field field--wide">
                 <span class="field-label">Адрес сервера ntfy</span>
                 <input class="input" id="set-signal-server" placeholder="https://ntfy.sh" />
+              </label>
+              <label class="field field--wide">
+                <span class="field-label">Свои STUN-серверы (через запятую, необязательно)</span>
+                <input class="input" id="set-stun" placeholder="stun:stun.l.google.com:19302" />
               </label>
             </div>
             <p class="panel-note">

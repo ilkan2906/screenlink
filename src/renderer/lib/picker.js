@@ -2,8 +2,17 @@
 /* Пикер источника: экраны и окна с миниатюрами, как в Discord. */
 (function () {
   const SL = window.SL;
-  const st = { sources: [], kind: 'screen', selectedId: null, intent: 'new', loading: false, forceCode: null };
+  const st = {
+    sources: [],
+    kind: 'screen',
+    selectedId: null,
+    intent: 'new',
+    loading: false,
+    forceCode: null,
+    cameraDeviceId: '',
+  };
   const el = {};
+  let camStream = null;
 
   function grab() {
     el.modal = SL.$('#modal-picker');
@@ -17,6 +26,10 @@
     el.hint = SL.$('#picker-hint');
     el.refresh = SL.$('#btn-refresh');
     el.title = SL.$('#picker-title');
+    el.cameraPane = SL.$('#picker-camera');
+    el.camVideo = SL.$('#cam-preview-video');
+    el.camDevice = SL.$('#picker-camera-device');
+    el.camNote = SL.$('#cam-preview-note');
   }
 
   function buildPresetOptions() {
@@ -90,6 +103,10 @@
   }
 
   function render() {
+    if (st.kind === 'camera') {
+      updateFoot();
+      return;
+    }
     const list = filtered();
     el.grid.innerHTML = '';
     if (!list.length) {
@@ -104,18 +121,113 @@
   }
 
   function updateFoot() {
+    if (st.kind === 'camera') {
+      const label = el.camDevice && el.camDevice.options[el.camDevice.selectedIndex];
+      el.start.disabled = !camStream;
+      el.start.textContent = st.intent === 'switch' ? 'Показать это' : 'Начать демонстрацию';
+      el.hint.textContent = camStream ? `Камера: ${label ? label.textContent : 'по умолчанию'}` : 'Камера недоступна';
+      return;
+    }
     const sel = st.sources.find((s) => s.id === st.selectedId);
     el.start.disabled = !sel || st.loading;
     el.start.textContent = st.intent === 'switch' ? 'Показать это' : 'Начать демонстрацию';
     el.hint.textContent = sel
       ? `${st.kind === 'screen' ? 'Экран' : 'Окно'}: ${sel.name}`
-      : 'Выбери экран или окно';
+      : st.kind === 'window'
+        ? 'Выбери окно'
+        : 'Выбери экран';
+  }
+
+  /* ── камера ── */
+
+  async function stopCameraPreview() {
+    if (camStream) {
+      for (const t of camStream.getTracks()) {
+        try {
+          t.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      camStream = null;
+    }
+    if (el.camVideo) el.camVideo.srcObject = null;
+  }
+
+  async function fillCameraDevices() {
+    if (!el.camDevice) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter((d) => d.kind === 'videoinput');
+      const current = el.camDevice.value || st.cameraDeviceId || '';
+      el.camDevice.innerHTML = '';
+      if (!cams.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'Камера не найдена';
+        opt.disabled = true;
+        el.camDevice.appendChild(opt);
+        return;
+      }
+      cams.forEach((cam, i) => {
+        const opt = document.createElement('option');
+        opt.value = cam.deviceId;
+        opt.textContent = cam.label || `Камера ${i + 1}`;
+        el.camDevice.appendChild(opt);
+      });
+      const pick = cams.find((c) => c.deviceId === current) || cams[0];
+      el.camDevice.value = pick.deviceId;
+      st.cameraDeviceId = pick.deviceId;
+    } catch (err) {
+      console.warn('[picker] enumerateDevices failed', err && err.message);
+    }
+  }
+
+  async function startCameraPreview(deviceId) {
+    await stopCameraPreview();
+    if (!el.camVideo) return false;
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+      el.camVideo.srcObject = camStream;
+      el.camVideo.play().catch(() => {});
+      const track = camStream.getVideoTracks()[0];
+      if (el.camNote) el.camNote.textContent = (track && track.label) || 'Предпросмотр камеры';
+      st.cameraDeviceId = (track && track.getSettings().deviceId) || deviceId || '';
+      return true;
+    } catch (err) {
+      if (el.camNote) el.camNote.textContent = 'Камера недоступна: ' + ((err && err.message) || err);
+      return false;
+    }
   }
 
   function setTab(kind) {
+    const prev = st.kind;
     st.kind = kind;
     for (const b of SL.$$('.seg-btn', el.tabs)) b.classList.toggle('is-active', b.dataset.kind === kind);
-    el.search.placeholder = kind === 'window' ? 'Поиск окна…' : 'Поиск экрана…';
+    el.search.placeholder = kind === 'window' ? 'Поиск окна…' : kind === 'camera' ? 'Камера' : 'Поиск экрана…';
+
+    if (prev === 'camera' && kind !== 'camera') stopCameraPreview();
+
+    const isCamera = kind === 'camera';
+    el.grid.hidden = isCamera;
+    if (el.cameraPane) el.cameraPane.hidden = !isCamera;
+    el.search.disabled = isCamera;
+    if (el.audioWrap) el.audioWrap.style.opacity = isCamera ? '0.4' : '';
+    if (el.audio) el.audio.disabled = isCamera || SL.info.audioLoopback === false;
+
+    if (isCamera) {
+      fillCameraDevices().then(() => startCameraPreview(el.camDevice.value || st.cameraDeviceId)).then(updateFoot);
+      updateFoot();
+      return;
+    }
+
     if (!st.sources.some((s) => s.id === st.selectedId && s.kind === kind)) {
       const first = st.sources.find((s) => s.kind === kind);
       st.selectedId = first ? first.id : null;
@@ -146,6 +258,9 @@
     st.kind = 'screen';
     st.selectedId = null;
     el.search.value = '';
+    el.search.disabled = false;
+    el.grid.hidden = false;
+    if (el.cameraPane) el.cameraPane.hidden = true;
     el.title.textContent = st.intent === 'switch' ? 'Сменить источник' : 'Что показать?';
     buildPresetOptions();
     syncControls();
@@ -156,31 +271,38 @@
   }
 
   function close() {
+    stopCameraPreview();
     if (el.modal) el.modal.hidden = true;
   }
 
   async function start() {
-    const src = st.sources.find((s) => s.id === st.selectedId);
-    if (!src || st.loading) return;
     const preset = el.preset.value;
-    const withAudio = el.audio.checked && SL.info.audioLoopback !== false;
+    const isCamera = st.kind === 'camera';
+    const src = isCamera ? null : st.sources.find((s) => s.id === st.selectedId);
+    if (!isCamera && !src) return;
+    const withAudio = !isCamera && el.audio.checked && SL.info.audioLoopback !== false;
 
     el.start.disabled = true;
     el.start.textContent = 'Запуск…';
 
     try {
       await SL.saveSettings({ preset, shareAudio: withAudio });
+      // Камеру надо отпустить, иначе второй захват не получит устройство.
+      if (isCamera) await stopCameraPreview();
+
+      const payload = isCamera
+        ? { kind: 'camera', deviceId: el.camDevice.value || null }
+        : { sourceId: src.id, sourceName: src.name };
 
       if (st.intent === 'switch' && SL.Host.sharing) {
-        await SL.Host.switchSource({ sourceId: src.id, sourceName: src.name });
+        await SL.Host.switchSource(payload);
         SL.toast('Источник изменён', 'ok', 2200);
         close();
         return;
       }
 
       await SL.Host.start({
-        sourceId: src.id,
-        sourceName: src.name,
+        ...payload,
         preset,
         withAudio,
         code: st.forceCode,
@@ -216,6 +338,18 @@
       el.start.addEventListener('click', start);
       el.audio.addEventListener('change', () => SL.saveSettings({ shareAudio: el.audio.checked }));
       el.preset.addEventListener('change', () => SL.saveSettings({ preset: el.preset.value }));
+      if (el.camDevice) {
+        el.camDevice.addEventListener('change', async () => {
+          st.cameraDeviceId = el.camDevice.value;
+          await startCameraPreview(st.cameraDeviceId);
+          updateFoot();
+        });
+      }
+      if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+        navigator.mediaDevices.addEventListener('devicechange', () => {
+          if (SL.Picker.isOpen() && st.kind === 'camera') fillCameraDevices();
+        });
+      }
       el.modal.addEventListener('click', (e) => {
         if (e.target === el.modal || e.target.closest('[data-close]')) close();
       });

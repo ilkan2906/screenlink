@@ -11,6 +11,11 @@ const DEFAULTS = {
   signaling: {
     server: 'https://ntfy.sh',
   },
+  closeToTray: true,
+  autostart: false,
+  forceRelay: false,
+  stunUrl: '',
+  viewerMuted: false,
   turn: {
     url: '',
     username: '',

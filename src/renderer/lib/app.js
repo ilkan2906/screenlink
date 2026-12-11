@@ -70,6 +70,18 @@
       this.showJoin();
       SL.showScreen('home');
 
+      window.sl.onTrayCommand((cmd) => {
+        if (cmd === 'stop-share') {
+          SL.Host.stop();
+          this.go('home');
+          SL.toast('Демонстрация остановлена из трея', 'info', 2600);
+        }
+        if (cmd === 'quit') {
+          SL.Host.stop();
+          SL.Viewer.leave();
+        }
+      });
+
       document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         if (SL.Picker.isOpen()) {
@@ -219,13 +231,13 @@
         const video = $('#remote-video');
         video.volume = Number(vol.value) / 100;
         video.muted = video.volume === 0;
-        this.renderVolumeIcon(video.muted);
+        this.setMuted(video.muted, false);
       });
 
       $('#btn-mute').addEventListener('click', () => {
         const video = $('#remote-video');
         video.muted = !video.muted;
-        this.renderVolumeIcon(video.muted);
+        this.setMuted(video.muted, true);
       });
 
       $('#btn-fullscreen').addEventListener('click', () => {
@@ -248,6 +260,17 @@
     renderVolumeIcon(muted) {
       const use = $('#btn-mute use');
       if (use) use.setAttribute('href', muted ? '#i-mute' : '#i-volume');
+      const overlay = $('#player-overlay');
+      if (overlay) overlay.classList.toggle('is-muted', !!muted);
+    },
+
+    /** Тихо смотрю (только видео) — состояние запоминается. */
+    setMuted(muted, persist) {
+      this.renderVolumeIcon(muted);
+      const btn = $('#btn-mute');
+      if (btn) btn.title = muted ? 'Включить звук демонстрации' : 'Выключить звук демонстрации';
+      if (persist) SL.saveSettings({ viewerMuted: !!muted });
+      if (muted && persist) SL.toast('Звук демонстрации выключен — видно только видео', 'info', 2600);
     },
 
     showJoin() {
@@ -297,6 +320,8 @@
       const vol = $('#vol');
       video.srcObject = remote;
       video.volume = Number(vol.value) / 100;
+      video.muted = !!SL.settings.viewerMuted;
+      this.setMuted(video.muted, false);
       video.play().catch(() => {});
       $('#join-box').hidden = true;
       $('#player').hidden = false;
@@ -305,6 +330,7 @@
       if (host) host.textContent = SL.Viewer.hostName || 'Хост';
       const badgeAudio = SL.Viewer.hasAudio;
       if (!badgeAudio) SL.toast('Хост не передаёт звук', 'info', 2800);
+      else if (SL.settings.viewerMuted) SL.toast('Звук выключен — нажми 🔊, чтобы слышать', 'info', 3200);
       this.renderViewerStats();
     },
 
@@ -375,6 +401,9 @@
           preset: $('#set-preset').value,
           shareAudio: $('#set-audio').checked,
           customBitrateMbps: bitrate,
+          closeToTray: $('#set-tray').checked,
+          forceRelay: $('#set-relay').checked,
+          stunUrl: $('#set-stun').value.trim(),
           signaling: {
             server: $('#set-signal-server').value.trim() || SL.Signal.defaultServer,
           },
@@ -384,6 +413,14 @@
             credential: $('#set-turn-pass').value,
           },
         });
+
+        const autostart = await window.sl.autostart($('#set-autostart').checked);
+        if (autostart && autostart.dev) {
+          SL.toast('Автозапуск доступен только в установленной версии', 'info', 4200);
+        }
+        if ($('#set-relay').checked && !$('#set-turn-url').value.trim()) {
+          SL.toast('Режим «только TURN» включён, но TURN-сервер не задан — соединения не будет', 'warn', 7000);
+        }
         modal.hidden = true;
         this.renderPresetLabels();
         SL.toast('Настройки сохранены', 'ok', 2000);
@@ -424,6 +461,23 @@
       $('#set-turn-url').value = turn.url || '';
       $('#set-turn-user').value = turn.username || '';
       $('#set-turn-pass').value = turn.credential || '';
+
+      $('#set-tray').checked = SL.settings.closeToTray !== false;
+      $('#set-relay').checked = !!SL.settings.forceRelay;
+      $('#set-stun').value = SL.settings.stunUrl || '';
+      $('#set-autostart').checked = !!SL.settings.autostart;
+      window.sl
+        .getAutostart()
+        .then((res) => {
+          if (res && !res.dev) {
+            $('#set-autostart').checked = !!res.openAtLogin;
+            SL.settings.autostart = !!res.openAtLogin;
+          } else {
+            $('#set-autostart').disabled = true;
+            $('#set-autostart').parentElement.classList.add('is-disabled');
+          }
+        })
+        .catch(() => {});
 
       const info = $('#settings-info');
       info.textContent = `ScreenLink ${SL.info.version} · Electron ${SL.info.electron || '?'} · ${
@@ -570,6 +624,26 @@
       };
     },
 
+    async uiCamera() {
+      const tab = SL.$$('#picker-tabs .seg-btn').find((b) => b.dataset.kind === 'camera');
+      if (!tab) return { error: 'нет вкладки Камера' };
+      tab.click();
+      await new Promise((r) => setTimeout(r, 3200));
+      const video = $('#cam-preview-video');
+      const device = $('#picker-camera-device');
+      return {
+        paneVisible: !$('#picker-camera').hidden,
+        gridHidden: $('#picker-grid').hidden,
+        devices: device ? device.options.length : 0,
+        deviceLabels: device ? Array.from(device.options).map((o) => o.textContent) : [],
+        previewWidth: video ? video.videoWidth : 0,
+        previewHeight: video ? video.videoHeight : 0,
+        note: ($('#cam-preview-note') || {}).textContent,
+        startEnabled: !$('#btn-start-share').disabled,
+        hint: ($('#picker-hint') || {}).textContent,
+      };
+    },
+
     async uiShare() {
       SL.Picker.close();
       const res = await SL.test.startHostAndWait();
@@ -644,14 +718,24 @@
       const sources = await window.sl.listSources();
       const screen = sources.find((s) => s.kind === 'screen') || sources[0];
       if (!screen) throw new Error('нет источников захвата');
-      const preset = new URLSearchParams(location.search).get('preset') || '720p30';
-      const res = await SL.Host.start({
-        sourceId: screen.id,
-        sourceName: screen.name,
-        preset: SL.PRESETS[preset] ? preset : '720p30',
-        withAudio: true,
-        code,
-      });
+      const params = new URLSearchParams(location.search);
+      const preset = params.get('preset') || '720p30';
+      const useCamera = params.get('source') === 'camera';
+      const res = useCamera
+        ? await SL.Host.start({
+            kind: 'camera',
+            deviceId: null,
+            preset: SL.PRESETS[preset] ? preset : '1080p60',
+            withAudio: false,
+            code,
+          })
+        : await SL.Host.start({
+            sourceId: screen.id,
+            sourceName: screen.name,
+            preset: SL.PRESETS[preset] ? preset : '720p30',
+            withAudio: true,
+            code,
+          });
       SL.showScreen('share');
       SL.App.renderHost();
       return { ...res, audio: SL.Host.hasAudio, viewers: SL.Host.viewers.length };

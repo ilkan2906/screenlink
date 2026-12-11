@@ -19,6 +19,14 @@ contextBridge.exposeInMainWorld('sl', {
   installUpdate: () => ipcRenderer.invoke('update:install'),
   onUpdate: (cb) => ipcRenderer.on('update', (_e, data) => cb(data)),
 
+  setShareState: (sharing) => ipcRenderer.send('share:state', sharing),
+  onTrayCommand: (cb) => {
+    ipcRenderer.on('tray:stop-share', () => cb('stop-share'));
+    ipcRenderer.on('tray:quit', () => cb('quit'));
+  },
+  autostart: (enable) => ipcRenderer.invoke('app:autostart', enable),
+  getAutostart: () => ipcRenderer.invoke('app:getAutostart'),
+
   log: (...args) => ipcRenderer.send('app:log', args.map((a) => String(a))),
   testResult: (data) => ipcRenderer.send('test:result', data),
 });
