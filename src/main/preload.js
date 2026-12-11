@@ -27,6 +27,13 @@ contextBridge.exposeInMainWorld('sl', {
   autostart: (enable) => ipcRenderer.invoke('app:autostart', enable),
   getAutostart: () => ipcRenderer.invoke('app:getAutostart'),
 
+  sendInput: (events, sourceId) => ipcRenderer.send('input:inject', { events, sourceId }),
+  inputCount: () => ipcRenderer.invoke('input:count'),
+  saveRecording: (name, bytes) => ipcRenderer.invoke('recording:save', { name, bytes }),
+  openViewerWindow: (code) => ipcRenderer.invoke('viewer:newWindow', code),
+  openDeepLink: (code) => ipcRenderer.send('app:open-deeplink', code),
+  onDeepLink: (cb) => ipcRenderer.on('deeplink', (_e, code) => cb(code)),
+
   log: (...args) => ipcRenderer.send('app:log', args.map((a) => String(a))),
   testResult: (data) => ipcRenderer.send('test:result', data),
 });

@@ -4,6 +4,9 @@
   const SL = window.SL;
   const $ = (s) => SL.$(s);
 
+  let recTimer = null;
+  let controlState = 'none';
+
   async function grabFrame(media) {
     const video = document.createElement('video');
     video.muted = true;
@@ -12,7 +15,7 @@
     try {
       await video.play();
     } catch {
-      /* автоплей без жеста может не сработать — кадр всё равно попробуем */
+      /* автоплей без жеста может не сработать */
     }
     await new Promise((r) => setTimeout(r, 900));
     const w = video.videoWidth || 1280;
@@ -45,19 +48,42 @@
     return { width: w, height: h, mean, colors };
   }
 
+  async function rtcProbe(media) {
+    const pc = new RTCPeerConnection(SL.pcConfig());
+    try {
+      for (const track of media.getTracks()) pc.addTrack(track, media);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await SL.waitIce(pc, 4000);
+      const sdp = (pc.localDescription && pc.localDescription.sdp) || '';
+      const packed = await SL.packMessage({ sdp });
+      const types = {};
+      for (const line of sdp.split('\r\n')) {
+        const m = line.match(/^a=candidate:.* typ (\w+)/);
+        if (m) types[m[1]] = (types[m[1]] || 0) + 1;
+      }
+      return { sdpLen: sdp.length, packedLen: packed.length, candidates: types };
+    } catch (err) {
+      return { error: String((err && err.message) || err) };
+    } finally {
+      pc.close();
+    }
+  }
+
   const App = (SL.App = {
-    audioLevel: 0,
+    levels: { system: 0, mic: 0 },
 
     async init() {
       try {
         SL.info = await window.sl.info();
       } catch {
-        /* остаёмся на дефолтах */
+        /* defaults */
       }
       const ver = $('#app-version');
-      if (ver) ver.textContent = 'v' + (SL.info.version || '1.0.0');
+      if (ver) ver.textContent = 'v' + (SL.info.version || '1.1.0');
       await SL.loadSettings();
 
+      SL.Player.init();
       SL.Picker.init();
       this.wireHome();
       this.wireShare();
@@ -66,9 +92,40 @@
       this.wireUpdates();
 
       SL.Host.setOnChange(() => this.renderHost());
+      SL.Viewer.setControlHooks({
+        onState: (state) => this.renderControlState(state),
+      });
+
       this.renderPresetLabels();
       this.showJoin();
       SL.showScreen('home');
+      this.renderControlState('none');
+      this.startRecordTimer();
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        if (SL.Picker.isOpen()) {
+          SL.Picker.close();
+          return;
+        }
+        for (const id of ['#modal-settings', '#modal-qr']) {
+          const m = $(id);
+          if (m && !m.hidden) {
+            m.hidden = true;
+            return;
+          }
+        }
+        if (window.__slFullscreen) {
+          window.__slFullscreen = false;
+          window.sl.setFullScreen(false);
+        }
+      });
+
+      // Ссылка screenlink://join/CODE и «Смотреть в новом окне».
+      window.sl.onDeepLink((code) => this.joinCode(code));
+      const params = new URLSearchParams(location.search);
+      const join = params.get('join');
+      if (join) this.joinCode(join);
 
       window.sl.onTrayCommand((cmd) => {
         if (cmd === 'stop-share') {
@@ -79,23 +136,6 @@
         if (cmd === 'quit') {
           SL.Host.stop();
           SL.Viewer.leave();
-        }
-      });
-
-      document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape') return;
-        if (SL.Picker.isOpen()) {
-          SL.Picker.close();
-          return;
-        }
-        const settings = $('#modal-settings');
-        if (settings && !settings.hidden) {
-          settings.hidden = true;
-          return;
-        }
-        if (window.__slFullscreen) {
-          window.__slFullscreen = false;
-          window.sl.setFullScreen(false);
         }
       });
     },
@@ -111,13 +151,16 @@
       const el = $('#home-preset');
       if (el) el.textContent = P.short;
       const audio = $('#home-audio');
-      if (audio) audio.textContent = SL.info.audioLoopback === false ? 'нет (не Windows)' : SL.settings.shareAudio ? 'системный' : 'выключен';
+      if (audio) {
+        audio.textContent =
+          SL.info.audioLoopback === false ? 'нет (не Windows)' : SL.settings.shareAudio ? 'системный' : 'выключен';
+      }
     },
 
-    setAudioLevel(level) {
-      this.audioLevel = level;
-      const meter = $('#audio-meter');
-      if (meter) meter.style.width = Math.round(Math.max(0.015, level) * 100) + '%';
+    setAudioLevel(kind, level) {
+      this.levels[kind] = level;
+      const meter = kind === 'mic' ? $('#mic-meter') : $('#audio-meter');
+      if (meter) meter.style.width = Math.round(Math.max(0.01, level) * 100) + '%';
     },
 
     /* ── главный экран ── */
@@ -133,13 +176,18 @@
       $('#btn-copy-code').addEventListener('click', async () => {
         const text = SL.Host.codeText;
         if (!text) return;
-        try {
-          await window.sl.copyText(text);
-          SL.toast('Код скопирован: ' + text, 'ok', 2200);
-        } catch {
-          SL.toast('Не удалось скопировать', 'err');
-        }
+        await window.sl.copyText(text);
+        SL.toast('Код скопирован: ' + text, 'ok', 2200);
       });
+
+      $('#btn-copy-link').addEventListener('click', async () => {
+        const link = SL.Host.inviteLink;
+        if (!link) return;
+        await window.sl.copyText(link);
+        SL.toast('Ссылка скопирована', 'ok', 2200);
+      });
+
+      $('#btn-qr').addEventListener('click', () => this.openQr());
 
       $('#btn-stop-share').addEventListener('click', () => {
         SL.Host.stop();
@@ -148,6 +196,61 @@
       });
 
       $('#btn-switch-source').addEventListener('click', () => SL.Picker.open('switch'));
+
+      $('#btn-record').addEventListener('click', async () => {
+        try {
+          await SL.Host.toggleRecording();
+        } catch (err) {
+          SL.toast('Запись не удалась: ' + ((err && err.message) || err), 'err', 6000);
+        }
+      });
+
+      $('#btn-copy-qr-link').addEventListener('click', async () => {
+        await window.sl.copyText(SL.Host.inviteLink);
+        SL.toast('Ссылка скопирована', 'ok', 2000);
+      });
+      $('#modal-qr').addEventListener('click', (e) => {
+        if (e.target === $('#modal-qr') || e.target.closest('[data-close]')) $('#modal-qr').hidden = true;
+      });
+    },
+
+    openQr() {
+      const modal = $('#modal-qr');
+      const code = SL.Host.codeText;
+      const link = SL.Host.inviteLink;
+      if (!code) return;
+      $('#qr-code').textContent = code;
+      $('#qr-link').textContent = link;
+      const holder = $('#qr-canvas');
+      holder.innerHTML = '';
+      try {
+        const qr = window.qrcode(0, 'M');
+        qr.addData(link);
+        qr.make();
+        holder.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+      } catch (err) {
+        holder.textContent = 'Не удалось построить QR';
+        console.warn('[qr]', err);
+      }
+      modal.hidden = false;
+    },
+
+    startRecordTimer() {
+      if (recTimer) clearInterval(recTimer);
+      recTimer = setInterval(() => {
+        const active = SL.Host.recording;
+        const badge = $('#rec-badge');
+        const label = $('#record-label');
+        const btn = $('#btn-record');
+        if (badge) badge.hidden = !active;
+        if (label) label.textContent = active ? 'Стоп' : 'Запись';
+        if (btn) btn.classList.toggle('is-recording', active);
+        if (active) {
+          const secs = SL.Host.recordingSeconds;
+          const el = $('#rec-timer');
+          if (el) el.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+        }
+      }, 500);
     },
 
     renderHost() {
@@ -162,49 +265,110 @@
       if (codeEl) codeEl.textContent = host.codeText || '····-····';
 
       const srcEl = $('#host-source-name');
-      if (srcEl) srcEl.textContent = host.sourceName || '—';
+      if (srcEl) {
+        const srcs = host.sources;
+        const video = srcs.filter((s) => s.kind === 'video');
+        const label = video.length > 1 ? `${video.length} источника` : video[0] ? video[0].label : '—';
+        srcEl.textContent = label;
+      }
+
+      const srcCount = $('#source-count');
+      if (srcCount) srcCount.textContent = String(host.sources.length);
+
+      const list = $('#source-list');
+      if (list) {
+        list.innerHTML = '';
+        for (const s of host.sources) {
+          const li = document.createElement('li');
+          const role =
+            s.role === 'camera' ? 'камера' : s.role === 'mic' ? 'микрофон' : s.role === 'system' ? 'звук' : 'экран';
+          li.innerHTML = `<span class="src-role">${role}</span>`;
+          const name = document.createElement('span');
+          name.className = 'src-label';
+          name.textContent = s.label || '';
+          li.appendChild(name);
+          list.appendChild(li);
+        }
+      }
 
       const pill = $('#viewer-count');
       if (pill) pill.textContent = String(host.viewers.length);
 
-      const list = $('#viewer-list');
-      if (list) {
-        const viewers = host.viewers;
-        list.innerHTML = '';
-        if (!viewers.length) {
+      const viewers = $('#viewer-list');
+      if (viewers) {
+        viewers.innerHTML = '';
+        if (!host.viewers.length) {
           const li = document.createElement('li');
           li.className = 'empty';
           li.textContent = 'Пока никого — отправь код другу';
-          list.appendChild(li);
+          viewers.appendChild(li);
         } else {
-          for (const v of viewers) {
+          for (const v of host.viewers) {
             const li = document.createElement('li');
             const av = document.createElement('span');
             av.className = 'viewer-avatar';
-            av.textContent = SL.initials(v.name);
+            av.textContent = SL.initials(v.nick);
             const nm = document.createElement('span');
             nm.className = 'viewer-name';
-            nm.textContent = v.name;
+            nm.textContent = v.nick + (v.controlAllowed ? ' · управляет' : '');
             const st = document.createElement('span');
             st.className = 'viewer-stat';
             const bits = [];
             if (v.stat.kbps) bits.push(SL.fmtKbps(v.stat.kbps));
             if (v.stat.fps) bits.push(v.stat.fps + ' fps');
             if (v.stat.rtt != null) bits.push(v.stat.rtt + ' мс');
+            if (v.stat.adaptive) bits.push(`авто ${v.stat.adaptive}`);
             st.textContent = bits.join(' · ') || 'подключается…';
             li.append(av, nm, st);
-            list.appendChild(li);
+            viewers.appendChild(li);
           }
         }
       }
 
       const audioPill = $('#audio-state');
+      const hasSystem = host.sources.some((s) => s.role === 'system');
       if (audioPill) {
-        audioPill.textContent = host.hasAudio ? 'вкл' : 'выкл';
-        audioPill.style.color = host.hasAudio ? '#7ef0c0' : '';
+        audioPill.textContent = hasSystem ? 'вкл' : 'выкл';
+        audioPill.style.color = hasSystem ? '#7ef0c0' : '';
+      }
+      const micPill = $('#mic-state');
+      if (micPill) {
+        micPill.textContent = host.hasMic ? 'вкл' : 'выкл';
+        micPill.style.color = host.hasMic ? '#7ef0c0' : '';
       }
 
       if (!host.sharing && SL.currentScreen === 'share') this.go('home');
+    },
+
+    /** Хост спрашивает подтверждение на удалённое управление. */
+    onControlRequest(vid, nick, answer) {
+      if (new URLSearchParams(location.search).get('autoallow') === '1') {
+        answer(true);
+        return;
+      }
+      const panel = $('#viewer-list');
+      if (!panel) return;
+      const box = document.createElement('li');
+      box.className = 'control-ask';
+      const text = document.createElement('span');
+      text.textContent = `${nick} просит управление`;
+      const yes = document.createElement('button');
+      yes.className = 'btn btn--tiny btn--primary';
+      yes.textContent = 'Разрешить';
+      const no = document.createElement('button');
+      no.className = 'btn btn--tiny';
+      no.textContent = 'Нет';
+      yes.addEventListener('click', () => {
+        answer(true);
+        box.remove();
+        SL.toast('Управление разрешено: ' + nick, 'ok', 3000);
+      });
+      no.addEventListener('click', () => {
+        answer(false);
+        box.remove();
+      });
+      box.append(text, yes, no);
+      panel.prepend(box);
     },
 
     /* ── просмотр ── */
@@ -222,22 +386,18 @@
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') this.joinFromUi();
       });
-
       $('#btn-join').addEventListener('click', () => this.joinFromUi());
       $('#btn-back-home').addEventListener('click', () => this.go('home'));
 
-      const vol = $('#vol');
-      vol.addEventListener('input', () => {
-        const video = $('#remote-video');
-        video.volume = Number(vol.value) / 100;
-        video.muted = video.volume === 0;
-        this.setMuted(video.muted, false);
+      $('#btn-mute').addEventListener('click', () => {
+        const muted = !SL.Player.snapshot().muted;
+        SL.Player.setMuted(muted);
+        this.setMutedUi(muted, true);
       });
 
-      $('#btn-mute').addEventListener('click', () => {
-        const video = $('#remote-video');
-        video.muted = !video.muted;
-        this.setMuted(video.muted, true);
+      $('#vol').addEventListener('input', () => {
+        const muted = SL.Player.setVolume(Number($('#vol').value) / 100);
+        this.setMutedUi(muted, false);
       });
 
       $('#btn-fullscreen').addEventListener('click', () => {
@@ -245,9 +405,9 @@
         window.sl.setFullScreen(true);
       });
 
-      $('#btn-leave').addEventListener('click', () => {
-        SL.Viewer.leave();
-        this.go('home');
+      $('#btn-grid').addEventListener('click', () => {
+        const mode = SL.Player.toggleGrid();
+        $('#btn-grid').classList.toggle('is-active', mode === 'grid');
       });
 
       $('#btn-stats-toggle').addEventListener('click', () => {
@@ -255,22 +415,60 @@
         box.hidden = !box.hidden;
         this.renderViewerStats();
       });
+
+      $('#btn-control').addEventListener('click', () => {
+        if (controlState === 'allowed') {
+          SL.Viewer.releaseControl();
+          this.renderControlState('none');
+          return;
+        }
+        if (controlState === 'requested') {
+          SL.toast('Запрос отправлен, ждём подтверждения хоста', 'info', 2600);
+          return;
+        }
+        SL.Viewer.requestControl();
+        this.renderControlState('requested');
+      });
+
+      $('#btn-new-demo').addEventListener('click', () => {
+        window.sl.openViewerWindow('');
+      });
+
+      $('#btn-leave').addEventListener('click', () => {
+        SL.Viewer.leave();
+        SL.Player.clear();
+        this.go('home');
+      });
     },
 
-    renderVolumeIcon(muted) {
+    renderControlState(state) {
+      controlState = state || 'none';
+      const btn = $('#btn-control');
+      const allowed = controlState === 'allowed';
+      SL.Player.setControlAllowed(allowed);
+      if (btn) {
+        btn.classList.toggle('is-active', allowed);
+        btn.title = allowed
+          ? 'Управление включено — нажми, чтобы отключить'
+          : controlState === 'requested'
+            ? 'Ожидаем подтверждения хоста'
+            : 'Запросить удалённое управление';
+        btn.textContent = allowed ? 'управление вкл' : controlState === 'requested' ? 'ждём…' : '';
+        if (!btn.textContent) btn.innerHTML = '<svg class="ic"><use href="#i-mouse" /></svg>';
+      }
+      if (controlState === 'allowed') SL.toast('Управление разрешено — мышь и клавиатура идут на хост', 'ok', 4000);
+      if (controlState === 'denied') {
+        SL.toast('Хост отклонил запрос управления', 'warn', 3200);
+        setTimeout(() => this.renderControlState('none'), 200);
+      }
+    },
+
+    setMutedUi(muted, persist) {
       const use = $('#btn-mute use');
       if (use) use.setAttribute('href', muted ? '#i-mute' : '#i-volume');
       const overlay = $('#player-overlay');
       if (overlay) overlay.classList.toggle('is-muted', !!muted);
-    },
-
-    /** Тихо смотрю (только видео) — состояние запоминается. */
-    setMuted(muted, persist) {
-      this.renderVolumeIcon(muted);
-      const btn = $('#btn-mute');
-      if (btn) btn.title = muted ? 'Включить звук демонстрации' : 'Выключить звук демонстрации';
       if (persist) SL.saveSettings({ viewerMuted: !!muted });
-      if (muted && persist) SL.toast('Звук демонстрации выключен — видно только видео', 'info', 2600);
     },
 
     showJoin() {
@@ -295,6 +493,13 @@
       if (name) name.textContent = (data && data.host) || 'Хост';
     },
 
+    async joinCode(code) {
+      this.go('watch');
+      const input = $('#join-code');
+      if (input) input.value = SL.formatCode(code);
+      await this.joinFromUi();
+    },
+
     async joinFromUi() {
       const raw = $('#join-code').value;
       const code = SL.normalizeCode(raw);
@@ -315,31 +520,34 @@
       }
     },
 
-    onViewerStream(remote) {
-      const video = $('#remote-video');
-      const vol = $('#vol');
-      video.srcObject = remote;
-      video.volume = Number(vol.value) / 100;
-      video.muted = !!SL.settings.viewerMuted;
-      this.setMuted(video.muted, false);
-      video.play().catch(() => {});
+    /** Пришли дорожки: рисуем плеер. */
+    onViewerTracks(tracks, meta) {
+      const videos = tracks.filter((t) => t.kind === 'video');
+      if (SL.debug) SL.log('[app] onViewerTracks', tracks.length, 'video', videos.length);
+      if (!videos.length) return;
       $('#join-box').hidden = true;
-      $('#player').hidden = false;
-      $('#player-msg').hidden = true;
+      const player = $('#player');
+      if (player.hidden) {
+        player.hidden = false;
+        $('#player-msg').hidden = true;
+        const vol = $('#vol');
+        SL.Player.setVolume(Number(vol.value) / 100);
+        SL.Player.setMuted(!!SL.settings.viewerMuted);
+        this.setMutedUi(!!SL.settings.viewerMuted, false);
+      }
       const host = $('#ov-host-name');
-      if (host) host.textContent = SL.Viewer.hostName || 'Хост';
-      const badgeAudio = SL.Viewer.hasAudio;
-      if (!badgeAudio) SL.toast('Хост не передаёт звук', 'info', 2800);
+      if (host) host.textContent = (meta && meta.hostName) || SL.Viewer.hostName || 'Хост';
+      SL.Player.setTracks(tracks, meta);
+      if (!meta || !meta.hasAudio) SL.toast('Хост не передаёт звук', 'info', 2600);
       else if (SL.settings.viewerMuted) SL.toast('Звук выключен — нажми 🔊, чтобы слышать', 'info', 3200);
       this.renderViewerStats();
     },
 
     onViewerClosed(message) {
       SL.Viewer.leave();
+      SL.Player.clear();
       const player = $('#player');
       const box = $('#player-msg');
-      const video = $('#remote-video');
-      if (video) video.srcObject = null;
       if (!player || player.hidden) {
         this.go('watch');
         this.onViewerStatus(message, true);
@@ -360,28 +568,28 @@
       const box = $('#stats-box');
       if (!box || box.hidden) return;
       const s = SL.Viewer.stats;
+      const snap = SL.Player.snapshot();
       const stateMap = {
         idle: 'ожидание',
         connecting: 'подключение',
         waiting: 'ждём поток',
         live: 'идёт',
         connected: 'идёт',
-        connecting_pc: 'согласование',
         disconnected: 'обрыв',
         failed: 'ошибка',
         closed: 'закрыто',
       };
-      const state = stateMap[s.state] || s.state;
-      const lines = [
-        `состояние : ${state}`,
+      box.textContent = [
+        `состояние : ${stateMap[s.state] || s.state}`,
+        `источники : ${snap.videos} видео, режим ${snap.mode}`,
         `разрешение: ${SL.fmtRes(s.width, s.height)}`,
         `кадры     : ${s.fps || 0} fps`,
         `битрейт   : ${SL.fmtKbps(s.kbps)}`,
         `задержка  : ${s.rtt != null ? s.rtt + ' мс' : '—'}`,
         `джиттер   : ${s.jitter != null ? s.jitter + ' мс' : '—'}`,
         `потери    : ${s.lost || 0}`,
-      ];
-      box.textContent = lines.join('\n');
+        `управление: ${s.control === 'allowed' ? 'есть' : s.control === 'requested' ? 'запрошено' : 'нет'}`,
+      ].join('\n');
     },
 
     /* ── настройки ── */
@@ -404,9 +612,7 @@
           closeToTray: $('#set-tray').checked,
           forceRelay: $('#set-relay').checked,
           stunUrl: $('#set-stun').value.trim(),
-          signaling: {
-            server: $('#set-signal-server').value.trim() || SL.Signal.defaultServer,
-          },
+          signaling: { server: $('#set-signal-server').value.trim() || SL.Signal.defaultServer },
           turn: {
             url: $('#set-turn-url').value.trim(),
             username: $('#set-turn-user').value.trim(),
@@ -415,11 +621,9 @@
         });
 
         const autostart = await window.sl.autostart($('#set-autostart').checked);
-        if (autostart && autostart.dev) {
-          SL.toast('Автозапуск доступен только в установленной версии', 'info', 4200);
-        }
+        if (autostart && autostart.dev) SL.toast('Автозапуск доступен только в установленной версии', 'info', 4200);
         if ($('#set-relay').checked && !$('#set-turn-url').value.trim()) {
-          SL.toast('Режим «только TURN» включён, но TURN-сервер не задан — соединения не будет', 'warn', 7000);
+          SL.toast('Режим «только TURN» включён, но TURN не задан — соединения не будет', 'warn', 7000);
         }
         modal.hidden = true;
         this.renderPresetLabels();
@@ -454,14 +658,6 @@
       audio.disabled = SL.info.audioLoopback === false;
       audio.parentElement.classList.toggle('is-disabled', SL.info.audioLoopback === false);
 
-      const sig = SL.settings.signaling || {};
-      $('#set-signal-server').value = sig.server || SL.Signal.defaultServer;
-
-      const turn = SL.settings.turn || {};
-      $('#set-turn-url').value = turn.url || '';
-      $('#set-turn-user').value = turn.username || '';
-      $('#set-turn-pass').value = turn.credential || '';
-
       $('#set-tray').checked = SL.settings.closeToTray !== false;
       $('#set-relay').checked = !!SL.settings.forceRelay;
       $('#set-stun').value = SL.settings.stunUrl || '';
@@ -471,7 +667,6 @@
         .then((res) => {
           if (res && !res.dev) {
             $('#set-autostart').checked = !!res.openAtLogin;
-            SL.settings.autostart = !!res.openAtLogin;
           } else {
             $('#set-autostart').disabled = true;
             $('#set-autostart').parentElement.classList.add('is-disabled');
@@ -479,10 +674,17 @@
         })
         .catch(() => {});
 
+      const sig = SL.settings.signaling || {};
+      $('#set-signal-server').value = sig.server || SL.Signal.defaultServer;
+      const turn = SL.settings.turn || {};
+      $('#set-turn-url').value = turn.url || '';
+      $('#set-turn-user').value = turn.username || '';
+      $('#set-turn-pass').value = turn.credential || '';
+
       const info = $('#settings-info');
       info.textContent = `ScreenLink ${SL.info.version} · Electron ${SL.info.electron || '?'} · ${
         SL.info.platform === 'win32' ? 'Windows' : SL.info.platform
-      } · захват системного звука: ${SL.info.audioLoopback ? 'да' : 'нет'}`;
+      } · системный звук: ${SL.info.audioLoopback ? 'да' : 'нет'}`;
 
       modal.hidden = false;
     },
@@ -492,11 +694,8 @@
     wireUpdates() {
       const btn = $('#btn-update');
       btn.addEventListener('click', async () => {
-        if (btn.dataset.ready === '1') {
-          await window.sl.installUpdate();
-        } else {
-          SL.toast('Обновление скачивается, подожди немного', 'info', 3000);
-        }
+        if (btn.dataset.ready === '1') await window.sl.installUpdate();
+        else SL.toast('Обновление скачивается, подожди немного', 'info', 3000);
       });
       window.sl.onUpdate((d) => this.onUpdateEvent(d));
     },
@@ -520,57 +719,44 @@
         console.warn('update error', data.message);
       }
     },
-
-    /* ── автоматические тесты (используются main-процессом) ── */
-
-    /* eslint-disable no-undef */
   });
 
-  /** Пробное WebRTC-согласование: сколько занимает SDP, какие кандидаты собраны. */
-  async function rtcProbe(media) {
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
-    });
-    try {
-      for (const track of media.getTracks()) pc.addTrack(track, media);
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await SL.waitIce(pc, 4000);
-      const sdp = (pc.localDescription && pc.localDescription.sdp) || '';
-      const packed = await SL.packMessage({ sdp });
-      const types = {};
-      for (const line of sdp.split('\r\n')) {
-        const m = line.match(/^a=candidate:.* typ (\w+)/);
-        if (m) types[m[1]] = (types[m[1]] || 0) + 1;
-      }
-      return {
-        sdpLen: sdp.length,
-        packedLen: packed.length,
-        candidates: types,
-        codecs: (sdp.match(/^a=rtpmap:\d+ (\w+)/gm) || []).map((l) => l.split(' ')[1]),
-      };
-    } catch (err) {
-      return { error: String((err && err.message) || err) };
-    } finally {
-      pc.close();
-    }
-  }
+  /* ───────────────────────── автотесты ───────────────────────── */
 
   SL.test = {
+    async codec() {
+      const out = { hasCS: typeof CompressionStream !== 'undefined', hasDS: typeof DecompressionStream !== 'undefined' };
+      const text = JSON.stringify({ sdp: 'x'.repeat(12000), n: 42 });
+      try {
+        const bytes = new TextEncoder().encode(text);
+        const gz = await SL.gzip(bytes);
+        out.gzipLen = gz ? gz.length : null;
+        out.rawLen = bytes.length;
+        const packed = await SL.packMessage({ sdp: 'x'.repeat(12000), n: 42 });
+        out.packedLen = packed.length;
+        out.flag = packed[0];
+        const back = await SL.unpackMessage(packed);
+        out.unpackOk = back && back.n === 42;
+        try {
+          const gun = await SL.gunzip(gz);
+          out.gunzipLen = gun ? gun.length : null;
+        } catch (e) {
+          out.gunzipError = String(e && e.message || e);
+        }
+      } catch (e) {
+        out.error = String(e && e.message || e);
+      }
+      return out;
+    },
+
     async uiHome() {
       const share = $('#btn-share');
-      const watch = $('#btn-watch');
       return {
         screen: SL.currentScreen,
         version: ($('#app-version') || {}).textContent,
         bodyBg: getComputedStyle(document.body).backgroundColor,
-        font: getComputedStyle(document.body).fontFamily,
         title: ($('.hero h1') || {}).textContent,
         shareBtn: share ? share.textContent.replace(/\s+/g, ' ').trim() : null,
-        watchBtn: watch ? watch.textContent.replace(/\s+/g, ' ').trim() : null,
-        preset: ($('#home-preset') || {}).textContent,
-        audio: ($('#home-audio') || {}).textContent,
-        cardSize: share ? [Math.round(share.getBoundingClientRect().width), Math.round(share.getBoundingClientRect().height)] : null,
       };
     },
 
@@ -578,32 +764,68 @@
       $('#btn-share').click();
       await new Promise((r) => setTimeout(r, 3000));
       const cards = SL.$$('#picker-grid .src');
-      const withThumb = cards.filter((c) => {
-        const thumb = c.querySelector('.src-thumb');
-        return thumb && /data:image/.test(thumb.style.backgroundImage || '');
-      });
-      if (cards.length) cards[0].click();
+      const notSelected = cards.find((c) => !c.classList.contains('is-selected')) || cards[0];
+      if (notSelected) notSelected.click();
       return {
         open: SL.Picker.isOpen(),
         cards: cards.length,
-        withThumbnails: withThumb.length,
+        withThumbnails: cards.filter((c) => /data:image/.test((c.querySelector('.src-thumb') || {}).style.backgroundImage || '')).length,
         tabs: SL.$$('#picker-tabs .seg-btn').map((b) => b.textContent),
-        audioChecked: $('#picker-audio').checked,
-        audioDisabled: $('#picker-audio').disabled,
-        presetOptions: Array.from($('#picker-preset').options).map((o) => o.textContent),
-        startDisabledBeforeSelect: cards.length ? true : null,
         startEnabledAfterSelect: !$('#btn-start-share').disabled,
-        selected: SL.$$('#picker-grid .src.is-selected').length,
         hint: $('#picker-hint').textContent,
+      };
+    },
+
+    async uiCamera() {
+      const tab = SL.$$('#picker-tabs .seg-btn').find((b) => b.dataset.kind === 'camera');
+      tab.click();
+      await new Promise((r) => setTimeout(r, 2500));
+      const video = $('#cam-preview-video');
+      return {
+        paneVisible: !$('#picker-camera').hidden,
+        gridHidden: $('#picker-grid').hidden,
+        devices: $('#picker-camera-device').options.length,
+        previewWidth: video ? video.videoWidth : 0,
+        note: ($('#cam-preview-note') || {}).textContent,
+        startEnabled: !$('#btn-start-share').disabled,
+      };
+    },
+
+    async uiShare() {
+      SL.Picker.close();
+      await SL.loadSettings();
+      const sources = await window.sl.listSources();
+      const screen = sources.find((s) => s.kind === 'screen');
+      await SL.Host.start({
+        screens: [{ id: screen.id, name: screen.name }],
+        camera: null,
+        mic: null,
+        systemAudio: true,
+        preset: '1080p60',
+        code: 'UISHOT22',
+      });
+      SL.showScreen('share');
+      SL.App.renderHost();
+      await new Promise((r) => setTimeout(r, 1200));
+      SL.App.openQr();
+      await new Promise((r) => setTimeout(r, 400));
+      const qrSvg = $('#qr-canvas').querySelector('svg');
+      $('#modal-qr').hidden = true;
+      return {
+        screen: SL.currentScreen,
+        code: $('#room-code').textContent,
+        sources: SL.Host.sources.length,
+        previewReady: !!$('#host-preview').videoWidth,
+        qrRendered: !!qrSvg,
+        inviteLink: SL.Host.inviteLink,
       };
     },
 
     async uiWatch() {
       SL.App.go('watch');
-      const input = $('#join-code');
-      if (input) input.value = 'ABCD-EFGH';
+      $('#join-code').value = 'ABCD-EFGH';
       $('#btn-join').click();
-      await new Promise((r) => setTimeout(r, 4000));
+      await new Promise((r) => setTimeout(r, 2500));
       const status = ($('#join-status') || {}).textContent;
       SL.Viewer.leave();
       SL.App.showJoin();
@@ -613,60 +835,12 @@
     async uiSettings() {
       SL.App.go('home');
       SL.App.openSettings();
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 300));
       return {
         open: !$('#modal-settings').hidden,
-        nickname: $('#set-nick').value,
         preset: $('#set-preset').value,
         signalServer: $('#set-signal-server').value,
-        turnUrl: $('#set-turn-url').value,
-        info: ($('#settings-info') || {}).textContent,
-      };
-    },
-
-    async uiCamera() {
-      const tab = SL.$$('#picker-tabs .seg-btn').find((b) => b.dataset.kind === 'camera');
-      if (!tab) return { error: 'нет вкладки Камера' };
-      tab.click();
-      await new Promise((r) => setTimeout(r, 3200));
-      const video = $('#cam-preview-video');
-      const device = $('#picker-camera-device');
-      return {
-        paneVisible: !$('#picker-camera').hidden,
-        gridHidden: $('#picker-grid').hidden,
-        devices: device ? device.options.length : 0,
-        deviceLabels: device ? Array.from(device.options).map((o) => o.textContent) : [],
-        previewWidth: video ? video.videoWidth : 0,
-        previewHeight: video ? video.videoHeight : 0,
-        note: ($('#cam-preview-note') || {}).textContent,
-        startEnabled: !$('#btn-start-share').disabled,
-        hint: ($('#picker-hint') || {}).textContent,
-      };
-    },
-
-    async uiShare() {
-      SL.Picker.close();
-      const res = await SL.test.startHostAndWait();
-      return res;
-    },
-
-    async startHostAndWait() {
-      await SL.loadSettings();
-      const sources = await window.sl.listSources();
-      const screen = sources.find((s) => s.kind === 'screen') || sources[0];
-      await SL.Host.start({ sourceId: screen.id, sourceName: screen.name, preset: '1080p60', withAudio: true, code: 'UISHOT22' });
-      SL.showScreen('share');
-      SL.App.renderHost();
-      await new Promise((r) => setTimeout(r, 1500));
-      const code = $('#room-code');
-      return {
-        screen: SL.currentScreen,
-        code: code ? code.textContent : null,
-        source: ($('#host-source-name') || {}).textContent,
-        previewReady: !!($('#host-preview') && $('#host-preview').videoWidth),
-        previewSize: [$('#host-preview').videoWidth, $('#host-preview').videoHeight],
-        audioPill: ($('#audio-state') || {}).textContent,
-        meterWidth: ($('#audio-meter') || {}).style.width,
+        tray: $('#set-tray').checked,
       };
     },
 
@@ -683,30 +857,15 @@
       const grabMs = Math.round(performance.now() - t0);
       const vt = media.getVideoTracks()[0];
       const at = media.getAudioTracks()[0];
-      let audioProcessed = null;
-      if (at) {
-        try {
-          await at.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
-          audioProcessed = at.getSettings();
-        } catch (err) {
-          audioProcessed = { error: String((err && err.message) || err) };
-        }
-        audioProcessed = { ...audioProcessed, constraints: at.getConstraints ? at.getConstraints() : null };
-      }
       const frame = await grabFrame(media);
       const sdp = await rtcProbe(media);
       for (const t of media.getTracks()) t.stop();
       return {
         ok: !!vt && frame.mean > 1,
         platform: window.sl.platform,
-        sources: sources.length,
         screens: sources.filter((s) => s.kind === 'screen').length,
         windows: sources.filter((s) => s.kind === 'window').length,
-        source: { id: screen.id, name: screen.name, size: screen.size, hasThumb: !!screen.thumbnail, hasIcon: !!screen.icon },
-        video: vt ? vt.getSettings() : null,
         audio: at ? { label: at.label, settings: at.getSettings() } : null,
-        audioAfterConstraints: audioProcessed,
-        audioState: at ? at.readyState : 'none',
         frame,
         sdp,
         grabMs,
@@ -715,35 +874,33 @@
 
     async startHost(code) {
       await SL.loadSettings();
-      const sources = await window.sl.listSources();
-      const screen = sources.find((s) => s.kind === 'screen') || sources[0];
-      if (!screen) throw new Error('нет источников захвата');
       const params = new URLSearchParams(location.search);
       const preset = params.get('preset') || '720p30';
-      const useCamera = params.get('source') === 'camera';
-      const res = useCamera
-        ? await SL.Host.start({
-            kind: 'camera',
-            deviceId: null,
-            preset: SL.PRESETS[preset] ? preset : '1080p60',
-            withAudio: false,
-            code,
-          })
-        : await SL.Host.start({
-            sourceId: screen.id,
-            sourceName: screen.name,
-            preset: SL.PRESETS[preset] ? preset : '720p30',
-            withAudio: true,
-            code,
-          });
+      const sourceMode = params.get('source') || 'screen';
+      const screensCount = Number(params.get('screens') || 0);
+      const withMic = params.get('mic') === '1';
+
+      const sources = await window.sl.listSources();
+      const screens = sources.filter((s) => s.kind === 'screen');
+      let payload;
+      if (sourceMode === 'camera') {
+        payload = { screens: [], camera: { deviceId: null }, mic: withMic ? { deviceId: null } : null };
+      } else {
+        const take = screensCount > 0 ? screens.slice(0, screensCount) : screens.slice(0, 1);
+        payload = {
+          screens: take.map((s) => ({ id: s.id, name: s.name })),
+          camera: params.get('camera') === '1' ? { deviceId: null } : null,
+          mic: withMic ? { deviceId: null } : null,
+        };
+      }
+      const res = await SL.Host.start({ ...payload, systemAudio: true, preset, code });
       SL.showScreen('share');
       SL.App.renderHost();
-      return { ...res, audio: SL.Host.hasAudio, viewers: SL.Host.viewers.length };
+      return { ...res, sources: SL.Host.sources, viewers: SL.Host.viewers.length };
     },
 
     async join(code) {
       await SL.loadSettings();
-      // Идём тем же путём, что и пользователь через интерфейс.
       SL.App.go('watch');
       const input = $('#join-code');
       if (input) input.value = SL.formatCode(code);
@@ -756,9 +913,15 @@
       return {
         sharing: SL.Host.sharing,
         code: SL.Host.code,
-        audio: SL.Host.hasAudio,
+        sources: SL.Host.sources,
         viewers: SL.Host.viewers.length,
-        perViewer: SL.Host.viewers.map((x) => ({ name: x.nick, kbps: x.stat.kbps, fps: x.stat.fps, rtt: x.stat.rtt, state: x.pc.connectionState })),
+        perViewer: SL.Host.viewers.map((x) => ({
+          nick: x.nick,
+          kbps: x.stat.kbps,
+          fps: x.stat.fps,
+          rtt: x.stat.rtt,
+          state: x.pc.connectionState,
+        })),
         sentKbps: v ? v.stat.kbps : 0,
         fps: v ? v.stat.fps : 0,
         rtt: v ? v.stat.rtt : null,
@@ -769,29 +932,68 @@
       };
     },
 
-    async switchSource() {
-      const sources = await window.sl.listSources();
-      const win = sources.find((s) => s.kind === 'window') || sources[0];
-      if (!win) return { ok: false, error: 'нет окон' };
-      const res = await SL.Host.switchSource({ sourceId: win.id, sourceName: win.name });
-      return { ok: true, source: res.sourceName, kind: win.kind };
-    },
-
     async viewerStats() {
       return SL.Viewer.stats;
     },
 
     async viewerUi() {
-      const video = $('#remote-video');
+      const snap = SL.Player.snapshot();
       return {
-        videoWidth: video ? video.videoWidth : 0,
-        videoHeight: video ? video.videoHeight : 0,
-        paused: video ? video.paused : null,
+        videoWidth: snap.mainWidth,
         playerVisible: $('#player') ? !$('#player').hidden : false,
         joinHidden: $('#join-box') ? $('#join-box').hidden : false,
         hostName: ($('#ov-host-name') || {}).textContent,
         screen: SL.currentScreen,
+        player: snap,
+        chips: SL.$$('#player-chips .chip').length,
       };
+    },
+
+    async playerMode(mode) {
+      return SL.Player.setMode(mode);
+    },
+
+    async applySourcesTest(kind) {
+      const sources = await window.sl.listSources();
+      if (kind === 'camera') {
+        return SL.Host.applySources({ screens: [], camera: { deviceId: null }, mic: null, systemAudio: false });
+      }
+      const target = sources.find((s) => s.kind === 'window') || sources.find((s) => s.kind === 'screen');
+      return SL.Host.applySources({
+        screens: [{ id: target.id, name: target.name }],
+        camera: null,
+        mic: null,
+        systemAudio: true,
+      });
+    },
+
+    async controlUi() {
+      return { state: SL.Viewer.control, hostAllowed: SL.Host.viewers.some((v) => v.controlAllowed) };
+    },
+
+    async requestControl() {
+      $('#btn-control').click();
+      return SL.Viewer.control;
+    },
+
+    async sendTestInput() {
+      // Только перемещение: тест не должен «кликать» по рабочему столу.
+      SL.Viewer.sendInput([{ type: 'move', x: 0.5, y: 0.5 }]);
+      return true;
+    },
+
+    async inputCount() {
+      return window.sl.inputCount();
+    },
+
+    async recordToggle() {
+      await SL.Host.toggleRecording();
+      return { recording: SL.Host.recording };
+    },
+
+    async toggleRecord() {
+      await SL.Host.toggleRecording();
+      return { recording: SL.Host.recording };
     },
   };
 

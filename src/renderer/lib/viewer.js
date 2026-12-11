@@ -1,21 +1,30 @@
 'use strict';
 /*
- * Зритель: находит комнату через сигнализацию, принимает поток хоста по WebRTC.
+ * Зритель: комната через сигнализацию, приём набора дорожек (экраны + камера + звук),
+ * пересогласование при смене источников, канал удалённого управления.
  */
 (function () {
   const SL = window.SL;
 
   let signal = null;
   let pc = null;
-  let stream = null;
   let code = null;
   let hostName = '';
   let hasAudio = false;
+  let hasMic = false;
   let statsTimer = null;
   let helloTimer = null;
   let timeoutTimer = null;
   let selfId = null;
   let connectionState = 'idle';
+  let descriptors = [];
+  let tracks = [];
+  let trampoline = null;
+  let pktTimer = null;
+  let inputQueue = [];
+  let chan = null;
+  let controlState = 'none'; // none | requested | allowed | denied
+  let controlUiHooks = null;
 
   const stats = {
     state: 'idle',
@@ -28,6 +37,7 @@
     jitter: null,
     bytes: 0,
     t: performance.now(),
+    tracks: 0,
   };
 
   function resetStats() {
@@ -40,9 +50,52 @@
     stats.lost = 0;
     stats.jitter = null;
     stats.bytes = 0;
+    stats.tracks = 0;
     stats.t = performance.now();
     connectionState = 'idle';
   }
+
+  /* ── дорожки ── */
+
+  function flushTracks() {
+    if (!pc) return;
+    const byMid = new Map();
+    descriptors.forEach((d, i) => {
+      if (d && d.mid != null) byMid.set(String(d.mid), d);
+      else byMid.set('#' + i, d);
+    });
+    const receivers = pc.getReceivers().filter((r) => r.track && r.track.readyState === 'live');
+    if (SL.debug) SL.log('[viewer] flush', 'receivers', receivers.length, 'desc', descriptors.length);
+    const list = [];
+    receivers.forEach((r, i) => {
+      const mid = r.transceiver && r.transceiver.mid != null ? String(r.transceiver.mid) : '#' + i;
+      // Состав дорожек фиксирован на одно соединение (смена состава = рестарт),
+      // поэтому порядок приёма совпадает с порядком addTrack на хосте.
+      const desc = descriptors[i] || {};
+      const key = `${desc.role || (r.track.kind === 'audio' ? 'system' : 'video')}-${i}`;
+      list.push({
+        key,
+        role: desc.role || (r.track.kind === 'audio' ? 'system' : 'screen'),
+        label: desc.label || r.track.label || `Источник ${i + 1}`,
+        kind: r.track.kind,
+        track: r.track,
+        mid,
+      });
+    });
+    tracks = list;
+    if (SL.debug) SL.log('[viewer] tracks', list.map((t) => t.key).join(','));
+    stats.tracks = tracks.filter((t) => t.kind === 'video').length;
+    if (SL.App && SL.App.onViewerTracks) {
+      SL.App.onViewerTracks(tracks, { hostName, hasAudio, hasMic });
+    }
+  }
+
+  function scheduleFlush() {
+    clearTimeout(trampoline);
+    trampoline = setTimeout(flushTracks, 200);
+  }
+
+  /* ── статистика ── */
 
   async function collect() {
     if (!pc) return;
@@ -52,12 +105,15 @@
       const report = await pc.getStats();
       let inbound = null;
       let pair = null;
+      let bytes = 0;
       report.forEach((r) => {
-        if (r.type === 'inbound-rtp' && r.kind === 'video') inbound = r;
+        if (r.type === 'inbound-rtp' && r.kind === 'video') {
+          bytes += r.bytesReceived || 0;
+          if (!inbound || (r.frameWidth || 0) > (inbound.frameWidth || 0)) inbound = r;
+        }
         if (r.type === 'candidate-pair' && (r.nominated || r.selected) && r.state === 'succeeded') pair = r;
       });
       const now = performance.now();
-      const bytes = inbound && inbound.bytesReceived ? inbound.bytesReceived : 0;
       const dt = (now - stats.t) / 1000;
       if (dt >= 0.2) {
         stats.kbps = Math.max(0, Math.round(((bytes - stats.bytes) * 8) / dt / 1000));
@@ -96,41 +152,128 @@
     timeoutTimer = null;
   }
 
-  async function setupPeer(offerMsg) {
-    pc = new RTCPeerConnection(SL.pcConfig());
-    pc.onconnectionstatechange = () => {
-      connectionState = pc.connectionState;
-      stats.state = connectionState;
-      if (pc.connectionState === 'failed') {
-        SL.App.onViewerStatus('Не удалось установить прямое соединение (NAT/фаервол)');
+  /* ── удалённое управление ── */
+
+  function setControlState(next) {
+    controlState = next;
+    if (controlUiHooks && controlUiHooks.onState) controlUiHooks.onState(next);
+  }
+
+  function sendInputEvents(events) {
+    if (controlState !== 'allowed' || !chan || chan.readyState !== 'open') return;
+    inputQueue.push(...events);
+    if (pktTimer) return;
+    pktTimer = setTimeout(() => {
+      pktTimer = null;
+      const batch = inputQueue.splice(0, 120);
+      if (!batch.length) return;
+      try {
+        chan.send(JSON.stringify({ t: 'input', events: batch }));
+      } catch {
+        /* ignore */
+      }
+    }, 30);
+  }
+
+  function setupChannel(channel) {
+    chan = channel;
+    chan.onopen = () => {
+      if (controlState === 'requested') {
+        try {
+          chan.send(JSON.stringify({ t: 'req' }));
+        } catch {
+          /* ignore */
+        }
       }
     };
-    pc.ontrack = (event) => {
-      const remote = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
-      stream = remote;
-      startStats();
-      if (SL.App && SL.App.onViewerStream) SL.App.onViewerStream(remote);
+    chan.onmessage = (event) => {
+      let msg = null;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!msg || msg.t !== 'allow') return;
+      setControlState(msg.ok ? 'allowed' : 'denied');
     };
+    chan.onclose = () => setControlState('none');
+  }
 
-    if (SL.debug) SL.log('[viewer] offer len', (offerMsg.sdp || '').length, 'cands', ((offerMsg.sdp || '').match(/a=candidate/g) || []).length);
-    await pc.setRemoteDescription({ type: 'offer', sdp: offerMsg.sdp });
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    await SL.waitIce(pc, 2500);
+  /* ── сигнализация ── */
 
-    if (SL.debug) SL.log('[viewer] answer ice', pc.iceGatheringState, 'cands', (pc.localDescription.sdp.match(/a=candidate/g) || []).length);
-    await signal.send({
-      t: 'answer',
-      to: offerMsg.from,
-      vid: selfId,
-      sdp: pc.localDescription.sdp,
-    });
+  async function handleOffer(msg) {
+    descriptors = Array.isArray(msg.tracks) ? msg.tracks : [];
+    hostName = msg.host || 'Хост';
+    hasAudio = !!msg.system || !!msg.mic;
+    hasMic = !!msg.mic;
+    stopHello();
+    connectionState = 'connecting';
+    stats.state = 'connecting';
+
+    if (!pc) {
+      pc = new RTCPeerConnection(SL.pcConfig());
+      pc.onconnectionstatechange = () => {
+        connectionState = pc.connectionState;
+        stats.state = connectionState;
+        if (pc.connectionState === 'failed') {
+          SL.App.onViewerStatus('Не удалось установить прямое соединение (NAT/фаервол)');
+        }
+      };
+      pc.ontrack = () => scheduleFlush();
+      pc.ondatachannel = (event) => {
+        if (event.channel && event.channel.label === 'screenlink-input') setupChannel(event.channel);
+      };
+      if (controlUiHooks && controlUiHooks.attach) controlUiHooks.attach(pc);
+      startStats();
+    }
+
+    if (SL.App && SL.App.onViewerWelcome) SL.App.onViewerWelcome({ host: hostName, audio: hasAudio, mic: hasMic });
+
+    try {
+      await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await SL.waitIce(pc, 2000);
+      if (SL.debug) SL.log('[viewer] answer ice', pc.iceGatheringState, 'tracks', descriptors.length);
+      await signal.send({ t: 'answer', to: msg.from, vid: selfId, sdp: pc.localDescription.sdp });
+      scheduleFlush();
+    } catch (err) {
+      console.warn('[viewer] setup failed', err);
+      SL.App.onViewerClosed('Не удалось подключиться: ' + ((err && err.message) || err));
+    }
+  }
+
+  let helloNick = '';
+
+  function startHello(nick) {
+    if (typeof nick === 'string' && nick) helloNick = nick;
+    stopHello();
+    const hello = () => {
+      if (!signal) return;
+      signal
+        .send({
+          t: 'hello',
+          vid: selfId,
+          nick: String(helloNick || SL.settings.nickname || 'Гость').slice(0, 24),
+        })
+        .catch((err) => console.warn('[viewer] hello failed', err && err.message));
+    };
+    hello();
+    helloTimer = setInterval(hello, 2500);
+    timeoutTimer = setTimeout(() => {
+      if (pc) return;
+      SL.App.onViewerClosed('Хост не отвечает: проверь код или попроси друга начать демонстрацию');
+    }, 16000);
   }
 
   async function onSignal(msg) {
     if (!msg || !msg.t) return;
     if (msg.t === 'offer') {
-      if (pc && pc.connectionState !== 'failed' && pc.connectionState !== 'closed') return;
+      await handleOffer(msg);
+      return;
+    }
+    if (msg.t === 'restart') {
+      // Хост меняет набор источников — соединение пересоздаётся.
       if (pc) {
         try {
           pc.close();
@@ -139,37 +282,31 @@
         }
         pc = null;
       }
-      hostName = msg.host || 'Хост';
-      hasAudio = !!msg.audio;
-      stopHello();
-      connectionState = 'connecting';
-      stats.state = 'connecting';
-      if (SL.App && SL.App.onViewerWelcome) SL.App.onViewerWelcome({ host: hostName, audio: hasAudio });
-      try {
-        await setupPeer(msg);
-      } catch (err) {
-        console.warn('[viewer] setup failed', err);
-        SL.App.onViewerClosed('Не удалось подключиться: ' + ((err && err.message) || err));
-      }
+      tracks = [];
+      descriptors = [];
+      if (SL.App && SL.App.onViewerTracks) SL.App.onViewerTracks([], { hostName, hasAudio: false, hasMic: false });
+      startHello();
+      SL.App.onViewerStatus('Хост меняет источники, переподключаемся…');
       return;
     }
-    if (msg.t === 'bye') {
-      SL.App.onViewerClosed('Хост остановил демонстрацию');
-    }
+    if (msg.t === 'bye') SL.App.onViewerClosed('Хост остановил демонстрацию');
   }
 
   SL.Viewer = {
     get stats() {
-      return { ...stats, connectionState };
+      return { ...stats, connectionState, control: controlState };
     },
-    get stream() {
-      return stream;
+    get tracks() {
+      return tracks;
     },
     get hostName() {
       return hostName;
     },
     get hasAudio() {
       return hasAudio;
+    },
+    get hasMic() {
+      return hasMic;
     },
     get active() {
       return !!signal;
@@ -179,6 +316,43 @@
     },
     get connectionState() {
       return connectionState;
+    },
+    get control() {
+      return controlState;
+    },
+
+    /** Хуки UI для управления (кнопка «Запросить управление»). */
+    setControlHooks(hooks) {
+      controlUiHooks = hooks || null;
+    },
+
+    requestControl() {
+      if (!chan || chan.readyState !== 'open') {
+        SL.toast('Канал управления ещё не готов', 'warn');
+        return false;
+      }
+      setControlState('requested');
+      try {
+        chan.send(JSON.stringify({ t: 'req' }));
+      } catch {
+        /* ignore */
+      }
+      return true;
+    },
+
+    releaseControl() {
+      if (chan && chan.readyState === 'open') {
+        try {
+          chan.send(JSON.stringify({ t: 'stop' }));
+        } catch {
+          /* ignore */
+        }
+      }
+      setControlState('none');
+    },
+
+    sendInput(events) {
+      sendInputEvents(events);
     },
 
     async join(rawCode, nick) {
@@ -191,31 +365,14 @@
       stats.state = 'connecting';
 
       try {
-        signal = await SL.Signal.open({
-          code,
-          role: 'viewer',
-          onMessage: onSignal,
-          onStatus: () => {},
-        });
+        signal = await SL.Signal.open({ code, role: 'viewer', onMessage: onSignal, onStatus: () => {} });
         selfId = signal.selfId;
       } catch (err) {
         this.leave();
         throw new Error('нет связи с сервером сигнализации: ' + ((err && err.message) || err));
       }
 
-      const hello = () => {
-        if (!signal) return;
-        signal
-          .send({ t: 'hello', vid: selfId, nick: String(nick || SL.settings.nickname || 'Гость').slice(0, 24) })
-          .catch((err) => console.warn('[viewer] hello failed', err && err.message));
-      };
-
-      hello();
-      helloTimer = setInterval(hello, 2500);
-      timeoutTimer = setTimeout(() => {
-        if (pc) return;
-        SL.App.onViewerClosed('Хост не отвечает: проверь код или попроси друга начать демонстрацию');
-      }, 16000);
+      startHello(nick);
 
       return { code, selfId };
     },
@@ -223,6 +380,11 @@
     leave() {
       stopStats();
       stopHello();
+      if (pktTimer) clearTimeout(pktTimer);
+      pktTimer = null;
+      inputQueue = [];
+      controlState = 'none';
+      chan = null;
       if (pc) {
         try {
           pc.close();
@@ -244,19 +406,12 @@
         }
         signal = null;
       }
-      if (stream) {
-        for (const t of stream.getTracks()) {
-          try {
-            t.stop();
-          } catch {
-            /* ignore */
-          }
-        }
-        stream = null;
-      }
+      tracks = [];
+      descriptors = [];
       code = null;
       hostName = '';
       hasAudio = false;
+      hasMic = false;
       selfId = null;
       resetStats();
     },

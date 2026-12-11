@@ -1,7 +1,7 @@
 {
   "name": "screenlink",
   "productName": "ScreenLink",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Демонстрация экрана для друзей: выбор экрана или окна, звук системы, P2P без аккаунта.",
   "main": "src/main/main.js",
   "author": {
@@ -36,10 +36,14 @@
     "icons": "node tools/make-icons.js",
     "dist": "electron-builder --win --publish never",
     "dist:all": "electron-builder -wml --publish never",
-    "release": "electron-builder --win --publish always"
+    "release": "electron-builder --win --publish always",
+    "build:web": "node tools/build-web.js",
+    "ui:shot": "electron . --uishot",
+    "e2e:web": "electron . --e2e-web"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "electron": "^45.7.0",

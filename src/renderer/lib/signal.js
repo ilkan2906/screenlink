@@ -87,14 +87,20 @@
           } catch {
             return;
           }
-          if (env && env.k === 'c') {
-            const entry = state.chunks.get(env.id) || { parts: Array(env.n), n: env.n, t: Date.now() };
+          if (env && env.k === 'c' && Number.isInteger(env.n) && Number.isInteger(env.i)) {
+            // fill(null): иначе every() пропускает дырки в разреженном массиве.
+            const entry =
+              state.chunks.get(env.id) ||
+              { parts: new Array(env.n).fill(null), n: env.n, t: Date.now() };
             entry.parts[env.i] = env.d;
             state.chunks.set(env.id, entry);
-            const ready = entry.parts.every((p) => typeof p === 'string');
+            const ready = entry.parts.length === env.n && entry.parts.every((p) => typeof p === 'string');
             if (ready) {
               state.chunks.delete(env.id);
               await handleText(entry.parts.join(''));
+            } else if (state.chunks.size > 40) {
+              const oldest = [...state.chunks.entries()].sort((a, b) => a[1].t - b[1].t)[0];
+              if (oldest) state.chunks.delete(oldest[0]);
             }
             return;
           }
@@ -104,7 +110,8 @@
         try {
           msg = await SL.unpackMessage(text);
         } catch (err) {
-          console.warn('[signal] cannot unpack message', err);
+          if (SL.debug) SL.log('[sig] unpack fail', 'len', text.length, 'head', JSON.stringify(text.slice(0, 16)), String(err && err.message || err));
+          else console.warn('[signal] cannot unpack message', err);
           return;
         }
         dispatch(msg);

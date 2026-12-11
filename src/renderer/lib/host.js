@@ -1,7 +1,11 @@
 'use strict';
 /*
- * Хост: захват экрана/окна, комната на ntfy-сигнализации, раздача потока зрителям
- * напрямую по WebRTC (P2P, без медиасервера).
+ * Хост: захват набора источников (экраны, камера, микрофон, звук системы),
+ * комната на ntfy-сигнализации, раздача напрямую по WebRTC нескольким зрителям.
+ *
+ * Модель источников: sources = [{ role: 'screen'|'camera'|'system'|'mic', label, track }].
+ * Порядок sources одинаков у всех добавленных дорожек — по нему зритель сопоставляет
+ * дескрипторы из сигнализации с пришедшими треками.
  */
 (function () {
   const SL = window.SL;
@@ -9,16 +13,21 @@
   let signal = null;
   let stream = null;
   let code = null;
-  let sourceName = '';
   let preset = '1080p60';
-  let wantAudio = false;
-  let sourceKind = 'screen';
-  let viewers = new Map(); // vid -> { vid, nick, pc, stat, joined }
+  let viewers = new Map(); // vid -> { vid, nick, pc, stat, joined, offerSdp, chan, controlAllowed }
+  let sources = [];
   let statsTimer = null;
   let meterTimer = null;
+  let micMeterTimer = null;
   let audioCtx = null;
+  let micCtx = null;
   let onChange = () => {};
   let selfId = null;
+  let adaptiveTimer = null;
+  let recorder = null;
+  let recChunks = [];
+  let recStartedAt = 0;
+  let recMime = '';
 
   const notify = () => {
     try {
@@ -41,11 +50,14 @@
     bytes: 0,
     t: performance.now(),
     state: 'new',
+    adaptive: null,
+    controlling: false,
   });
 
-  const videoSender = (pc) => pc.getSenders().find((s) => s.track && s.track.kind === 'video') || null;
+  const videoSenders = (pc) => pc.getSenders().filter((s) => s.track && s.track.kind === 'video');
 
-  /** Приоритет кодеков: H.264 (аппаратный, лёгкий) → VP9 → VP8. */
+  /* ────────────────────────── кодеки и битрейт ────────────────────────── */
+
   function preferCodecs(pc) {
     try {
       const caps = RTCRtpSender.getCapabilities('video');
@@ -82,18 +94,19 @@
     }
   }
 
-  async function tuneSender(pc) {
-    const sender = videoSender(pc);
-    if (!sender) return false;
+  function presetTargetMbps() {
+    return SL.bitrateFor(preset);
+  }
+
+  async function setSenderBudget(sender, mbps) {
     const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-    params.encodings[0].maxBitrate = Math.round(SL.bitrateFor(preset) * 1e6);
+    params.encodings[0].maxBitrate = Math.round(mbps * 1e6);
     params.encodings[0].maxFramerate = P.fps;
     params.encodings[0].scaleResolutionDownBy = 1;
-    // Скриншот/текст: важнее сохранить разрешение, чем плавность.
-    // Камера: наоборот — держим плавность движения.
-    params.degradationPreference = sourceKind === 'camera' ? 'maintain-framerate' : 'maintain-resolution';
+    const isCamera = sender.track && sender.track.contentHint === 'motion';
+    params.degradationPreference = isCamera ? 'maintain-framerate' : 'maintain-resolution';
     try {
       await sender.setParameters(params);
       return true;
@@ -104,9 +117,74 @@
 
   async function tuneWithRetry(pc) {
     for (let i = 0; i < 20; i++) {
-      if (await tuneSender(pc)) return;
+      const senders = videoSenders(pc);
+      if (senders.length) {
+        let ok = true;
+        for (const s of senders) ok = (await setSenderBudget(s, presetTargetMbps())) && ok;
+        if (ok) return;
+      }
       await new Promise((r) => setTimeout(r, 250));
     }
+  }
+
+  /* ─────────────────── адаптивный битрейт (по обратной связи) ─────────────────── */
+
+  function startAdaptive() {
+    stopAdaptive();
+    adaptiveTimer = setInterval(async () => {
+      for (const v of viewers.values()) {
+        if (!v.pc || v.pc.connectionState !== 'connected') continue;
+        for (const sender of videoSenders(v.pc)) {
+          try {
+            const report = await sender.getStats();
+            let out = null;
+            report.forEach((r) => {
+              if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
+            });
+            if (!out) continue;
+            const params = sender.getParameters();
+            const enc = params.encodings && params.encodings[0];
+            if (!enc) continue;
+            const target = presetTargetMbps();
+            const current = (enc.maxBitrate || target * 1e6) / 1e6;
+            const limited = out.qualityLimitationReason === 'bandwidth';
+            let next = current;
+            if (limited) next = Math.max(0.8, current * 0.82);
+            else if (current < target * 0.985) next = Math.min(target, current * 1.07);
+            if (Math.abs(next - current) / target > 0.02) {
+              await setSenderBudget(sender, next);
+              v.stat.adaptive = Math.round(next * 10) / 10;
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }, 2000);
+  }
+
+  function stopAdaptive() {
+    if (adaptiveTimer) clearInterval(adaptiveTimer);
+    adaptiveTimer = null;
+  }
+
+  /* ────────────────────────── зрители ────────────────────────── */
+
+  /** Дескрипторы по mid трансивера: зритель сопоставляет их с пришедшими дорожками. */
+  function descriptorList(pc) {
+    const list = [];
+    for (const tx of pc.getTransceivers()) {
+      const sender = tx.sender;
+      if (!sender || !sender.track) continue;
+      const src = sources.find((s) => s.track === sender.track);
+      list.push({
+        mid: tx.mid,
+        role: src ? src.role : sender.track.kind === 'audio' ? 'system' : 'screen',
+        label: src ? src.label : sender.track.label,
+        kind: sender.track.kind,
+      });
+    }
+    return list;
   }
 
   function dropViewer(vid) {
@@ -121,10 +199,98 @@
     notify();
   }
 
+  async function sendOffer(v, renegotiate) {
+    const pc = v.pc;
+    let offer;
+    try {
+      offer = await pc.createOffer(renegotiate ? { iceRestart: false } : undefined);
+      await pc.setLocalDescription(offer);
+      await SL.waitIce(pc, 2200);
+    } catch (err) {
+      console.warn('[host] offer failed', err);
+      dropViewer(v.vid);
+      return;
+    }
+    v.offerSdp = pc.localDescription.sdp;
+    if (SL.debug) SL.log('[host] offer ->', v.vid, 'tracks', sources.length, 'reneg', !!renegotiate);
+    try {
+      await signal.send({
+        t: 'offer',
+        to: v.vid,
+        sdp: v.offerSdp,
+        host: SL.settings.nickname || 'Хост',
+        tracks: descriptorList(pc),
+        preset,
+        system: hasRole('system'),
+        mic: hasRole('mic'),
+      });
+    } catch (err) {
+      console.warn('[host] send offer failed', err);
+      return;
+    }
+    tuneWithRetry(pc);
+  }
+
+  function attachControlChannel(v, chan) {
+    v.chan = chan;
+    const parse = (data) => {
+      if (typeof data !== 'string') return null;
+      try {
+        return JSON.parse(data);
+      } catch {
+        return null;
+      }
+    };
+    chan.onmessage = (event) => {
+      const msg = parse(event.data);
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'req') {
+        SL.App.onControlRequest(v.vid, v.nick, (allow) => {
+          v.controlAllowed = !!allow;
+          v.stat.controlling = !!allow;
+          try {
+            chan.send(JSON.stringify({ t: 'allow', ok: !!allow }));
+          } catch {
+            /* ignore */
+          }
+          notify();
+        });
+        return;
+      }
+      if (msg.t === 'input' && v.controlAllowed) {
+        const screen = sources.find((s) => s.role === 'screen') || sources.find((s) => s.role === 'camera');
+        try {
+          window.sl.sendInput(msg.events || [], screen ? screen.sourceId || null : null);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (msg.t === 'stop') {
+        v.controlAllowed = false;
+        v.stat.controlling = false;
+        notify();
+      }
+    };
+    chan.onclose = () => {
+      v.controlAllowed = false;
+      v.stat.controlling = false;
+      notify();
+    };
+  }
+
   async function addViewer(vid, nick) {
-    if (!stream || viewers.has(vid)) return;
+    if (!sources.length || viewers.has(vid)) return;
     const pc = new RTCPeerConnection(SL.pcConfig());
-    const viewer = { vid, nick: String(nick || '').slice(0, 24) || 'Гость', pc, joined: Date.now(), stat: freshStat(), offerSdp: null };
+    const viewer = {
+      vid,
+      nick: String(nick || '').slice(0, 24) || 'Гость',
+      pc,
+      joined: Date.now(),
+      stat: freshStat(),
+      offerSdp: null,
+      chan: null,
+      controlAllowed: false,
+    };
     viewers.set(vid, viewer);
 
     pc.onconnectionstatechange = () => {
@@ -132,30 +298,21 @@
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') dropViewer(vid);
       notify();
     };
+    pc.ondatachannel = (event) => {
+      if (event.channel && event.channel.label === 'screenlink-input') attachControlChannel(viewer, event.channel);
+    };
 
-    for (const track of stream.getTracks()) pc.addTrack(track, stream);
+    for (const src of sources) pc.addTrack(src.track, stream);
     preferCodecs(pc);
 
+    // Канал управления создаёт хост: в SDP-ответе добавить m-line нельзя.
     try {
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await SL.waitIce(pc, 2500);
-      if (SL.debug) SL.log('[host] offer ->', vid, 'ice', pc.iceGatheringState, 'cands', (pc.localDescription.sdp.match(/a=candidate/g) || []).length);
-      viewer.offerSdp = pc.localDescription.sdp;
-      await signal.send({
-        t: 'offer',
-        to: vid,
-        sdp: pc.localDescription.sdp,
-        host: SL.settings.nickname || 'Хост',
-        audio: hasAudio(),
-        preset,
-      });
-      tuneWithRetry(pc);
+      attachControlChannel(viewer, pc.createDataChannel('screenlink-input', { ordered: true }));
     } catch (err) {
-      console.warn('[host] offer failed', err);
-      dropViewer(vid);
-      return;
+      console.warn('[host] data channel failed', err && err.message);
     }
+
+    await sendOffer(viewer, false);
     notify();
   }
 
@@ -164,7 +321,6 @@
     if (msg.t === 'hello') {
       const existing = viewers.get(msg.vid);
       if (existing) {
-        // Зритель переспрашивает (например, offer потерялся) — шлём тот же offer.
         const st = existing.pc.connectionState;
         if (st === 'failed' || st === 'closed') {
           dropViewer(msg.vid);
@@ -176,8 +332,10 @@
                 to: msg.vid,
                 sdp: existing.offerSdp,
                 host: SL.settings.nickname || 'Хост',
-                audio: hasAudio(),
+                tracks: descriptorList(existing.pc),
                 preset,
+                system: hasRole('system'),
+                mic: hasRole('mic'),
               });
             } catch {
               /* ignore */
@@ -189,12 +347,13 @@
       await addViewer(msg.vid, msg.nick);
       return;
     }
+
     if (msg.t === 'answer') {
       const viewer = viewers.get(msg.vid);
       if (!viewer) return;
       if (viewer.pc.signalingState !== 'have-local-offer') return;
       try {
-        if (SL.debug) SL.log('[host] answer <-', msg.vid, 'len', (msg.sdp || '').length, 'state', viewer.pc.signalingState);
+        if (SL.debug) SL.log('[host] answer <-', msg.vid, 'len', (msg.sdp || '').length);
         await viewer.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
         tuneWithRetry(viewer.pc);
       } catch (err) {
@@ -202,67 +361,78 @@
       }
       return;
     }
+
     if (msg.t === 'bye') dropViewer(msg.vid);
   }
+
+  /* ────────────────────────── статистика ────────────────────────── */
 
   async function collectStats() {
     for (const v of viewers.values()) {
       if (!v.pc || v.pc.connectionState === 'closed') continue;
-      try {
-        const report = await v.pc.getStats();
-        let out = null;
-        let remote = null;
-        let pair = null;
-        report.forEach((r) => {
-          if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
-          if (r.type === 'remote-inbound-rtp' && r.kind === 'video') remote = r;
-          if (r.type === 'candidate-pair' && (r.nominated || r.selected) && r.state === 'succeeded') pair = r;
-        });
+      let kbps = 0;
+      let fps = 0;
+      let width = null;
+      let height = null;
+      let limit = '';
+      let codec = null;
+      let bytes = 0;
+      let maxKbps = 0;
+      let rtt = null;
+      let lost = 0;
 
-        const now = performance.now();
-        const bytes = out && out.bytesSent ? out.bytesSent : 0;
-        const dt = (now - v.stat.t) / 1000;
-        if (dt >= 0.2) {
-          v.stat.kbps = Math.max(0, Math.round(((bytes - v.stat.bytes) * 8) / dt / 1000));
-          v.stat.bytes = bytes;
-          v.stat.t = now;
-        }
-        if (out) {
-          if (out.framesPerSecond) v.stat.fps = Math.round(out.framesPerSecond);
-          if (out.frameWidth) v.stat.width = out.frameWidth;
-          if (out.frameHeight) v.stat.height = out.frameHeight;
-          v.stat.limit = out.qualityLimitationReason || '';
-          if (out.codecId) {
-            const codec = report.get(out.codecId);
-            if (codec && codec.mimeType) v.stat.codec = codec.mimeType;
+      for (const sender of v.pc.getSenders()) {
+        if (!sender.track) continue;
+        try {
+          const report = await sender.getStats();
+          let out = null;
+          let remote = null;
+          report.forEach((r) => {
+            if (r.type === 'outbound-rtp') out = r;
+            if (r.type === 'remote-inbound-rtp') remote = r;
+          });
+          if (sender.track.kind === 'video' && out) {
+            bytes += out.bytesSent || 0;
+            if (out.framesPerSecond) fps = Math.max(fps, Math.round(out.framesPerSecond));
+            if (out.frameWidth) {
+              width = out.frameWidth;
+              height = out.frameHeight;
+            }
+            if (out.qualityLimitationReason) limit = out.qualityLimitationReason;
+            if (out.codecId) {
+              const c = report.get(out.codecId);
+              if (c && c.mimeType) codec = c.mimeType;
+            }
+            const params = sender.getParameters();
+            const enc = params.encodings && params.encodings[0];
+            if (enc && enc.maxBitrate) maxKbps += Math.round(enc.maxBitrate / 1000);
           }
-        }
-        if (remote) {
-          if (remote.roundTripTime != null) v.stat.rtt = Math.round(remote.roundTripTime * 1000);
-          if (remote.packetsLost != null) v.stat.lost = remote.packetsLost;
-        } else if (pair && pair.currentRoundTripTime != null) {
-          v.stat.rtt = Math.round(pair.currentRoundTripTime * 1000);
-        }
-
-        const sender = videoSender(v.pc);
-        if (sender) {
-          const params = sender.getParameters();
-          const enc = params.encodings && params.encodings[0];
-          v.stat.maxKbps = enc && enc.maxBitrate ? Math.round(enc.maxBitrate / 1000) : null;
-        }
-        v.stat.state = v.pc.connectionState;
-
-        if (!v.stat.width) {
-          const track = stream && stream.getVideoTracks()[0];
-          const s = track && track.getSettings();
-          if (s && s.width) {
-            v.stat.width = s.width;
-            v.stat.height = s.height;
+          if (remote) {
+            if (remote.roundTripTime != null) rtt = Math.round(remote.roundTripTime * 1000);
+            if (remote.packetsLost != null) lost += remote.packetsLost;
           }
+        } catch {
+          /* ignore */
         }
-      } catch {
-        /* ignore */
       }
+
+      const now = performance.now();
+      const dt = (now - v.stat.t) / 1000;
+      if (dt >= 0.2) {
+        kbps = Math.max(0, Math.round(((bytes - v.stat.bytes) * 8) / dt / 1000));
+        v.stat.kbps = kbps;
+        v.stat.bytes = bytes;
+        v.stat.t = now;
+      }
+      v.stat.fps = fps;
+      v.stat.width = width || v.stat.width;
+      v.stat.height = height || v.stat.height;
+      v.stat.limit = limit;
+      v.stat.codec = codec || v.stat.codec;
+      v.stat.maxKbps = maxKbps || v.stat.maxKbps;
+      v.stat.rtt = rtt != null ? rtt : v.stat.rtt;
+      v.stat.lost = lost;
+      v.stat.state = v.pc.connectionState;
     }
     notify();
   }
@@ -277,46 +447,105 @@
     statsTimer = null;
   }
 
-  function startMeter() {
-    stopMeter();
-    if (!stream || !stream.getAudioTracks().length) return;
+  /* ────────────────────────── уровни звука ────────────────────────── */
+
+  function makeMeter(tracks, onLevel) {
     try {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const src = audioCtx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
-      const analyser = audioCtx.createAnalyser();
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(new MediaStream(tracks));
+      const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
       analyser.smoothingTimeConstant = 0.7;
       src.connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
-      meterTimer = setInterval(() => {
+      const timer = setInterval(() => {
         analyser.getFloatTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-        const rms = Math.sqrt(sum / buf.length);
-        if (SL.App && SL.App.setAudioLevel) SL.App.setAudioLevel(Math.min(1, rms * 4.2));
+        onLevel(Math.min(1, Math.sqrt(sum / buf.length) * 4.2));
       }, 100);
+      return { ctx, timer };
     } catch (err) {
       console.warn('[host] meter failed', err && err.message);
-      stopMeter();
+      return null;
     }
   }
 
-  function stopMeter() {
+  function startMeters() {
+    stopMeters();
+    const sysTracks = sources.filter((s) => s.role === 'system').map((s) => s.track);
+    const micTracks = sources.filter((s) => s.role === 'mic').map((s) => s.track);
+    if (sysTracks.length) {
+      const m = makeMeter(sysTracks, (lvl) => SL.App && SL.App.setAudioLevel && SL.App.setAudioLevel('system', lvl));
+      if (m) {
+        audioCtx = m.ctx;
+        meterTimer = m.timer;
+      }
+    }
+    if (micTracks.length) {
+      const m = makeMeter(micTracks, (lvl) => SL.App && SL.App.setAudioLevel && SL.App.setAudioLevel('mic', lvl));
+      if (m) {
+        micCtx = m.ctx;
+        micMeterTimer = m.timer;
+      }
+    }
+  }
+
+  function stopMeters() {
     if (meterTimer) clearInterval(meterTimer);
+    if (micMeterTimer) clearInterval(micMeterTimer);
     meterTimer = null;
+    micMeterTimer = null;
     if (audioCtx) {
       audioCtx.close().catch(() => {});
       audioCtx = null;
     }
-    if (SL.App && SL.App.setAudioLevel) SL.App.setAudioLevel(0);
+    if (micCtx) {
+      micCtx.close().catch(() => {});
+      micCtx = null;
+    }
+    if (SL.App && SL.App.setAudioLevel) {
+      SL.App.setAudioLevel('system', 0);
+      SL.App.setAudioLevel('mic', 0);
+    }
   }
 
-  function hasAudio() {
-    return !!(stream && stream.getAudioTracks().length);
+  /* ────────────────────────── захват ────────────────────────── */
+
+  const hasRole = (role) => sources.some((s) => s.role === role);
+
+  async function captureScreen(sourceId, withSystemAudio) {
+    const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
+    await window.sl.selectSource(sourceId, withSystemAudio);
+    const media = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: P.fps, max: P.fps }, width: { ideal: P.w }, height: { ideal: P.h } },
+      audio: withSystemAudio
+        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        : false,
+    });
+    const video = media.getVideoTracks()[0];
+    if (!video) throw new Error('система не отдала видеопоток');
+    video.contentHint = 'detail';
+    try {
+      await video.applyConstraints({
+        width: { ideal: P.w, max: P.w },
+        height: { ideal: P.h, max: P.h },
+        frameRate: { ideal: P.fps, max: P.fps },
+      });
+    } catch {
+      /* не все источники принимают ограничения */
+    }
+    video.addEventListener('ended', () => {
+      if (sources.some((s) => s.track === video)) {
+        SL.toast('Демонстрация остановлена системой', 'warn');
+        SL.Host.stop();
+      }
+    });
+    return media;
   }
 
-  async function captureCamera(deviceId, presetKey) {
-    const P = SL.PRESETS[presetKey] || SL.PRESETS['1080p60'];
+  async function captureCamera(deviceId) {
+    const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
     const media = await navigator.mediaDevices.getUserMedia({
       video: {
         ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
@@ -330,48 +559,83 @@
     if (!track) throw new Error('камера недоступна');
     track.contentHint = 'motion';
     track.addEventListener('ended', () => {
-      if (stream && stream.getVideoTracks().includes(track)) {
+      if (sources.some((s) => s.track === track)) {
         SL.toast('Камера отключена', 'warn');
         SL.Host.stop();
       }
     });
-    sourceName = deviceId ? track.label || 'Камера' : track.label || 'Камера';
     return media;
   }
 
-  async function capture(sourceId, name) {
-    const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
-    await window.sl.selectSource(sourceId, wantAudio);
-    const media = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: P.fps, max: P.fps }, width: { ideal: P.w }, height: { ideal: P.h } },
-      // Просим без обработки речи сразу: loopback-звук иначе «дышит» от AGC.
-      audio: wantAudio
-        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-        : false,
+  async function captureMic(deviceId) {
+    const media = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
     });
-    const videoTrack = media.getVideoTracks()[0];
-    if (!videoTrack) throw new Error('система не отдала видеопоток');
+    const track = media.getAudioTracks()[0];
+    if (!track) throw new Error('микрофон недоступен');
+    return media;
+  }
 
-    videoTrack.contentHint = 'detail';
-    try {
-      await videoTrack.applyConstraints({
-        width: { ideal: P.w, max: P.w },
-        height: { ideal: P.h, max: P.h },
-        frameRate: { ideal: P.fps, max: P.fps },
-      });
-    } catch {
-      /* не все источники принимают ограничения */
+  function stopAllSources() {
+    for (const s of sources) {
+      try {
+        s.track.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    sources = [];
+    stream = null;
+  }
+
+  /** Полный набор заново: экраны (1..N), камера, микрофон, звук системы. */
+  async function buildSources(opts) {
+    const list = [];
+    const screens = Array.isArray(opts.screens) ? opts.screens.slice(0, 4) : [];
+    const withSystem = !!opts.systemAudio && SL.info.audioLoopback !== false;
+    let systemAdded = false;
+
+    for (const [i, src] of screens.entries()) {
+      const media = await captureScreen(src.id, withSystem && !systemAdded);
+      const video = media.getVideoTracks()[0];
+      list.push({ role: 'screen', label: src.name || `Экран ${i + 1}`, track: video, sourceId: src.id });
+      const audio = media.getAudioTracks()[0];
+      if (audio) {
+        list.push({ role: 'system', label: 'Звук системы', track: audio });
+        systemAdded = true;
+      }
     }
 
-    videoTrack.addEventListener('ended', () => {
-      if (stream && stream.getVideoTracks().includes(videoTrack)) {
-        SL.toast('Демонстрация остановлена системой', 'warn');
-        SL.Host.stop();
-      }
-    });
+    if (opts.camera) {
+      const media = await captureCamera(opts.camera.deviceId || null);
+      const track = media.getVideoTracks()[0];
+      list.push({ role: 'camera', label: track.label || 'Камера', track });
+    }
 
-    sourceName = name || sourceName;
-    return media;
+    if (opts.mic) {
+      const media = await captureMic(opts.mic.deviceId || null);
+      const track = media.getAudioTracks()[0];
+      list.push({ role: 'mic', label: track.label || 'Микрофон', track });
+    }
+
+    if (!list.length) throw new Error('не выбран ни один источник');
+    return list;
+  }
+
+  /* ────────────────────────── запись ────────────────────────── */
+
+  function pickRecMime() {
+    const variants = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    for (const v of variants) {
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(v)) return v;
+    }
+    return '';
   }
 
   SL.Host = {
@@ -384,17 +648,24 @@
     get codeText() {
       return code ? SL.formatCode(code) : '';
     },
-    get sourceName() {
-      return sourceName;
+    get inviteLink() {
+      return code ? `screenlink://join/${SL.normalizeCode(code)}` : '';
     },
-    get kind() {
-      return sourceKind;
+    get sourceName() {
+      const main = sources.find((s) => s.role === 'screen') || sources.find((s) => s.role === 'camera');
+      return main ? main.label : '';
+    },
+    get sources() {
+      return sources.map((s) => ({ role: s.role, label: s.label, kind: s.track.kind }));
     },
     get preset() {
       return preset;
     },
     get hasAudio() {
-      return hasAudio();
+      return hasRole('system') || hasRole('mic');
+    },
+    get hasMic() {
+      return hasRole('mic');
     },
     get stream() {
       return stream;
@@ -405,6 +676,12 @@
     get signalOnline() {
       return !!(signal && signal.online);
     },
+    get recording() {
+      return !!recorder;
+    },
+    get recordingSeconds() {
+      return recorder ? Math.round((Date.now() - recStartedAt) / 1000) : 0;
+    },
     setOnChange(fn) {
       onChange = typeof fn === 'function' ? fn : () => {};
     },
@@ -412,26 +689,16 @@
     async start(opts = {}) {
       if (stream) this.stop();
       preset = SL.PRESETS[opts.preset] ? opts.preset : '1080p60';
-      sourceKind = opts.kind === 'camera' ? 'camera' : 'screen';
-      wantAudio = sourceKind === 'screen' && !!opts.withAudio && SL.info.audioLoopback !== false;
 
-      if (sourceKind === 'camera') {
-        stream = await captureCamera(opts.deviceId, preset);
-      } else {
-        stream = await capture(opts.sourceId, opts.sourceName);
-      }
-      startMeter();
+      sources = await buildSources(opts);
+      stream = new MediaStream(sources.map((s) => s.track));
+      startMeters();
       notify();
 
       const forced = opts.code ? SL.normalizeCode(opts.code) : '';
       code = forced.length === 8 ? forced : SL.makeCode();
       try {
-        signal = await SL.Signal.open({
-          code,
-          role: 'host',
-          onMessage: onSignal,
-          onStatus: () => notify(),
-        });
+        signal = await SL.Signal.open({ code, role: 'host', onMessage: onSignal, onStatus: () => notify() });
         selfId = signal.selfId;
       } catch (err) {
         this.stop();
@@ -439,6 +706,7 @@
       }
 
       startStats();
+      startAdaptive();
       try {
         window.sl.setShareState(true);
       } catch {
@@ -448,44 +716,77 @@
       return { code, codeText: SL.formatCode(code) };
     },
 
-    async switchSource(opts = {}) {
+    /** Добавить/убрать источник без полного перезапуска. */
+    async applySources(opts = {}) {
       if (!stream) throw new Error('демонстрация не запущена');
-      sourceKind = opts.kind === 'camera' ? 'camera' : 'screen';
-      const next =
-        sourceKind === 'camera'
-          ? await captureCamera(opts.deviceId, preset)
-          : await capture(opts.sourceId, opts.sourceName);
-      const nextVideo = next.getVideoTracks()[0];
-      if (!nextVideo) throw new Error('система не отдала видеопоток');
+      const next = await buildSources({ ...opts, preset });
+      const sameShape =
+        next.length === sources.length && next.every((s, i) => s.role === sources[i].role);
 
-      // Меняем дорожку на лету: пересогласование не нужно.
-      for (const v of viewers.values()) {
-        const sender = videoSender(v.pc);
-        if (sender) {
+      const old = sources;
+      sources = next;
+      stream = new MediaStream(sources.map((s) => s.track));
+
+      if (sameShape) {
+        for (const v of viewers.values()) {
+          const senders = v.pc.getSenders().filter((s) => s.track);
+          let i = 0;
+          for (const sender of senders) {
+            const replacement = sources[i++] && sources[i - 1].track;
+            if (replacement) {
+              try {
+                await sender.replaceTrack(replacement);
+              } catch (err) {
+                console.warn('[host] replaceTrack failed', err && err.message);
+              }
+            }
+          }
+          tuneWithRetry(v.pc);
+        }
+      } else {
+        // Меняется состав дорожек: пересогласование вручную ненадёжно,
+        // поэтому пересоздаём соединение — зритель переподключается за 1–2 секунды.
+        for (const v of viewers.values()) {
           try {
-            await sender.replaceTrack(nextVideo);
-            tuneWithRetry(v.pc);
-          } catch (err) {
-            console.warn('[host] replaceTrack failed', err && err.message);
+            v.chan && v.chan.close();
+          } catch {
+            /* ignore */
+          }
+          try {
+            v.pc.close();
+          } catch {
+            /* ignore */
+          }
+          try {
+            await signal.send({ t: 'restart', to: v.vid });
+          } catch {
+            /* ignore */
+          }
+        }
+        viewers.clear();
+        notify();
+      }
+
+      for (const s of old) {
+        if (!sources.some((n) => n.track === s.track)) {
+          try {
+            s.track.stop();
+          } catch {
+            /* ignore */
           }
         }
       }
 
-      const oldVideo = stream.getVideoTracks()[0];
-      if (oldVideo) {
-        stream.removeTrack(oldVideo);
-        oldVideo.stop();
-      }
-      stream.addTrack(nextVideo);
+      startMeters();
       notify();
-      return { sourceName };
+      return { sameShape, count: sources.length };
     },
 
     stop() {
+      if (recorder) this.stopRecording(true);
       if (signal) {
         const dying = signal;
         try {
-          // Даём сообщению уйти до закрытия канала.
           dying.send({ t: 'bye' }).catch(() => {});
         } catch {
           /* ignore */
@@ -509,25 +810,67 @@
       viewers.clear();
 
       stopStats();
-      stopMeter();
-      if (stream) {
-        for (const t of stream.getTracks()) {
-          try {
-            t.stop();
-          } catch {
-            /* ignore */
-          }
-        }
-        stream = null;
-      }
+      stopAdaptive();
+      stopMeters();
+      stopAllSources();
+
       code = null;
-      sourceName = '';
       selfId = null;
       try {
         window.sl.setShareState(false);
       } catch {
         /* ignore */
       }
+      notify();
+    },
+
+    /* ── запись демонстрации ── */
+
+    async toggleRecording() {
+      if (recorder) return this.stopRecording();
+      const main = sources.find((s) => s.role === 'screen') || sources.find((s) => s.role === 'camera');
+      if (!main) throw new Error('нечего записывать');
+      const audio = sources.filter((s) => s.track.kind === 'audio').map((s) => s.track);
+      const recStream = new MediaStream([main.track, ...audio]);
+      recMime = pickRecMime();
+      const options = { videoBitsPerSecond: Math.round(presetTargetMbps() * 1e6) };
+      if (recMime) options.mimeType = recMime;
+      recorder = new MediaRecorder(recStream, options);
+      recChunks = [];
+      recStartedAt = Date.now();
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size) recChunks.push(e.data);
+      };
+      recorder.onstop = async () => {
+        const blob = new Blob(recChunks, { type: recMime || 'video/webm' });
+        recChunks = [];
+        const buffer = await blob.arrayBuffer();
+        const name = `ScreenLink-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`;
+        try {
+          const res = await window.sl.saveRecording(name, new Uint8Array(buffer));
+          if (res && res.path) SL.toast('Запись сохранена: ' + res.path, 'ok', 6000);
+          else if (res && res.canceled) SL.toast('Сохранение записи отменено', 'info');
+        } catch (err) {
+          SL.toast('Не удалось сохранить запись: ' + (err.message || err), 'err', 6000);
+        }
+        notify();
+      };
+      recorder.start(1000);
+      SL.toast('Идёт запись демонстрации', 'ok', 2500);
+      notify();
+      return true;
+    },
+
+    stopRecording(silent) {
+      if (!recorder) return;
+      const rec = recorder;
+      recorder = null;
+      try {
+        rec.stop();
+      } catch {
+        /* ignore */
+      }
+      if (!silent) SL.toast('Запись остановлена, сохраняю…', 'info', 2500);
       notify();
     },
   };

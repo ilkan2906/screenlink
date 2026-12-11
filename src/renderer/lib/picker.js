@@ -1,16 +1,21 @@
 'use strict';
-/* Пикер источника: экраны и окна с миниатюрами, как в Discord. */
+/* Пикер источников: несколько экранов, окно, камера, микрофон, звук системы. */
 (function () {
   const SL = window.SL;
+
   const st = {
     sources: [],
     kind: 'screen',
-    selectedId: null,
+    selectedIds: new Set(),
     intent: 'new',
     loading: false,
     forceCode: null,
+    cameraOn: false,
     cameraDeviceId: '',
+    micOn: false,
+    micDeviceId: '',
   };
+
   const el = {};
   let camStream = null;
 
@@ -30,6 +35,10 @@
     el.camVideo = SL.$('#cam-preview-video');
     el.camDevice = SL.$('#picker-camera-device');
     el.camNote = SL.$('#cam-preview-note');
+    el.camOn = SL.$('#picker-camera-on');
+    el.mic = SL.$('#picker-mic');
+    el.micDevice = SL.$('#picker-mic-device');
+    el.screenNote = SL.$('#picker-screen-note');
   }
 
   function buildPresetOptions() {
@@ -58,10 +67,13 @@
     return st.sources.filter((s) => s.kind === st.kind && (!q || s.name.toLowerCase().includes(q)));
   }
 
+  /* ── карточки источников ── */
+
   function makeCard(src) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'src' + (src.id === st.selectedId ? ' is-selected' : '');
+    const selected = st.selectedIds.has(src.id);
+    btn.className = 'src' + (selected ? ' is-selected' : '');
     btn.dataset.id = src.id;
 
     const thumb = document.createElement('span');
@@ -95,7 +107,17 @@
 
     btn.append(thumb, meta);
     btn.addEventListener('click', () => {
-      st.selectedId = src.id;
+      if (st.kind === 'screen') {
+        // Мультивыбор экранов: до двух одновременно.
+        if (st.selectedIds.has(src.id)) st.selectedIds.delete(src.id);
+        else {
+          if (st.selectedIds.size >= 2) st.selectedIds.clear();
+          st.selectedIds.add(src.id);
+        }
+      } else {
+        st.selectedIds.clear();
+        st.selectedIds.add(src.id);
+      }
       render();
     });
     btn.addEventListener('dblclick', () => start());
@@ -112,7 +134,7 @@
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'grid-empty';
-      empty.textContent = st.loading ? 'Ищем окна…' : 'Ничего не найдено';
+      empty.textContent = st.loading ? 'Ищем…' : 'Ничего не найдено';
       el.grid.appendChild(empty);
     } else {
       for (const src of list) el.grid.appendChild(makeCard(src));
@@ -120,22 +142,39 @@
     updateFoot();
   }
 
+  function selectedSources() {
+    return st.sources.filter((s) => st.selectedIds.has(s.id));
+  }
+
   function updateFoot() {
-    if (st.kind === 'camera') {
-      const label = el.camDevice && el.camDevice.options[el.camDevice.selectedIndex];
-      el.start.disabled = !camStream;
-      el.start.textContent = st.intent === 'switch' ? 'Показать это' : 'Начать демонстрацию';
-      el.hint.textContent = camStream ? `Камера: ${label ? label.textContent : 'по умолчанию'}` : 'Камера недоступна';
-      return;
-    }
-    const sel = st.sources.find((s) => s.id === st.selectedId);
-    el.start.disabled = !sel || st.loading;
+    const isCamera = st.kind === 'camera';
+    const picked = selectedSources();
+    const cameraReady = st.cameraOn ? !!camStream : true;
+    const hasSomething = isCamera ? st.cameraOn && !!camStream : picked.length > 0 || st.cameraOn;
+
+    el.start.disabled = st.loading || !hasSomething || !cameraReady;
     el.start.textContent = st.intent === 'switch' ? 'Показать это' : 'Начать демонстрацию';
-    el.hint.textContent = sel
-      ? `${st.kind === 'screen' ? 'Экран' : 'Окно'}: ${sel.name}`
-      : st.kind === 'window'
-        ? 'Выбери окно'
-        : 'Выбери экран';
+
+    const parts = [];
+    if (isCamera) {
+      const opt = el.camDevice && el.camDevice.options[el.camDevice.selectedIndex];
+      parts.push(`Камера: ${opt ? opt.textContent : 'по умолчанию'}`);
+    } else if (picked.length === 1) {
+      parts.push(`${st.kind === 'screen' ? 'Экран' : 'Окно'}: ${picked[0].name}`);
+    } else if (picked.length > 1) {
+      parts.push(`Экраны (${picked.length}): ${picked.map((p) => p.name).join(' + ')}`);
+    } else if (st.cameraOn) {
+      parts.push('Камера');
+    } else {
+      parts.push('Выбери источник');
+    }
+    if (st.micOn) parts.push('микрофон');
+    if (el.audio.checked && !isCamera) parts.push('звук системы');
+    el.hint.textContent = parts.join(' · ');
+
+    if (el.screenNote) {
+      el.screenNote.textContent = st.kind === 'screen' && st.selectedIds.size ? `${st.selectedIds.size} из 2 экранов` : '';
+    }
   }
 
   /* ── камера ── */
@@ -154,30 +193,55 @@
     if (el.camVideo) el.camVideo.srcObject = null;
   }
 
-  async function fillCameraDevices() {
-    if (!el.camDevice) return;
+  async function fillDevices() {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const cams = devices.filter((d) => d.kind === 'videoinput');
-      const current = el.camDevice.value || st.cameraDeviceId || '';
-      el.camDevice.innerHTML = '';
-      if (!cams.length) {
-        const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = 'Камера не найдена';
-        opt.disabled = true;
-        el.camDevice.appendChild(opt);
-        return;
+      const mics = devices.filter((d) => d.kind === 'audioinput');
+
+      if (el.camDevice) {
+        const current = el.camDevice.value || st.cameraDeviceId || '';
+        el.camDevice.innerHTML = '';
+        if (!cams.length) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Камера не найдена';
+          opt.disabled = true;
+          el.camDevice.appendChild(opt);
+        } else {
+          cams.forEach((cam, i) => {
+            const opt = document.createElement('option');
+            opt.value = cam.deviceId;
+            opt.textContent = cam.label || `Камера ${i + 1}`;
+            el.camDevice.appendChild(opt);
+          });
+          const pick = cams.find((c) => c.deviceId === current) || cams[0];
+          el.camDevice.value = pick.deviceId;
+          st.cameraDeviceId = pick.deviceId;
+        }
       }
-      cams.forEach((cam, i) => {
-        const opt = document.createElement('option');
-        opt.value = cam.deviceId;
-        opt.textContent = cam.label || `Камера ${i + 1}`;
-        el.camDevice.appendChild(opt);
-      });
-      const pick = cams.find((c) => c.deviceId === current) || cams[0];
-      el.camDevice.value = pick.deviceId;
-      st.cameraDeviceId = pick.deviceId;
+
+      if (el.micDevice) {
+        const current = el.micDevice.value || st.micDeviceId || '';
+        el.micDevice.innerHTML = '';
+        if (!mics.length) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Микрофон не найден';
+          opt.disabled = true;
+          el.micDevice.appendChild(opt);
+        } else {
+          mics.forEach((mic, i) => {
+            const opt = document.createElement('option');
+            opt.value = mic.deviceId;
+            opt.textContent = mic.label || `Микрофон ${i + 1}`;
+            el.micDevice.appendChild(opt);
+          });
+          const pick = mics.find((m) => m.deviceId === current) || mics[0];
+          el.micDevice.value = pick.deviceId;
+          st.micDeviceId = pick.deviceId;
+        }
+      }
     } catch (err) {
       console.warn('[picker] enumerateDevices failed', err && err.message);
     }
@@ -213,7 +277,12 @@
     for (const b of SL.$$('.seg-btn', el.tabs)) b.classList.toggle('is-active', b.dataset.kind === kind);
     el.search.placeholder = kind === 'window' ? 'Поиск окна…' : kind === 'camera' ? 'Камера' : 'Поиск экрана…';
 
-    if (prev === 'camera' && kind !== 'camera') stopCameraPreview();
+    if (prev === 'camera' && kind !== 'camera') {
+      stopCameraPreview();
+      st.cameraOn = false;
+      if (el.camOn) el.camOn.checked = false;
+      updateFoot();
+    }
 
     const isCamera = kind === 'camera';
     el.grid.hidden = isCamera;
@@ -223,14 +292,24 @@
     if (el.audio) el.audio.disabled = isCamera || SL.info.audioLoopback === false;
 
     if (isCamera) {
-      fillCameraDevices().then(() => startCameraPreview(el.camDevice.value || st.cameraDeviceId)).then(updateFoot);
+      st.cameraOn = true;
+      if (el.camOn) el.camOn.checked = true;
+      fillDevices()
+        .then(() => startCameraPreview(el.camDevice.value || st.cameraDeviceId))
+        .then(updateFoot);
       updateFoot();
       return;
     }
 
-    if (!st.sources.some((s) => s.id === st.selectedId && s.kind === kind)) {
+    if (kind !== 'screen') {
+      // Для окон оставляем только первый выбранный экран-совместимый id.
+      const keep = Array.from(st.selectedIds)[0];
+      st.selectedIds = new Set(keep ? [keep] : []);
+      if (keep && !st.sources.some((s) => s.id === keep && s.kind === kind)) st.selectedIds.clear();
+    }
+    if (!st.selectedIds.size) {
       const first = st.sources.find((s) => s.kind === kind);
-      st.selectedId = first ? first.id : null;
+      if (first) st.selectedIds.add(first.id);
     }
     render();
   }
@@ -245,9 +324,9 @@
       SL.toast('Не удалось получить список окон: ' + (err && err.message ? err.message : err), 'err');
     }
     st.loading = false;
-    if (!st.sources.some((s) => s.id === st.selectedId)) {
-      const first = st.sources.find((s) => s.kind === st.kind) || st.sources[0];
-      st.selectedId = first ? first.id : null;
+    if (!st.selectedIds.size) {
+      const first = st.sources.find((s) => s.kind === st.kind);
+      if (first) st.selectedIds.add(first.id);
     }
     render();
   }
@@ -256,7 +335,10 @@
     grab();
     st.intent = intent || 'new';
     st.kind = 'screen';
-    st.selectedId = null;
+    st.selectedIds.clear();
+    st.cameraOn = false;
+    st.micOn = false;
+    if (el.camOn) el.camOn.checked = false;
     el.search.value = '';
     el.search.disabled = false;
     el.grid.hidden = false;
@@ -267,7 +349,20 @@
     for (const b of SL.$$('.seg-btn', el.tabs)) b.classList.toggle('is-active', b.dataset.kind === 'screen');
     el.search.placeholder = 'Поиск экрана…';
     el.modal.hidden = false;
+    if (st.intent === 'switch' && SL.Host.sharing) {
+      // предзаполняем текущим составом
+      st.cameraOn = SL.Host.sources.some((s) => s.role === 'camera');
+      if (el.camOn) el.camOn.checked = st.cameraOn;
+      st.micOn = SL.Host.sources.some((s) => s.role === 'mic');
+      if (el.mic) el.mic.checked = st.micOn;
+      updateFoot();
+    }
     await load();
+    fillDevices().then(() => {
+      if (el.mic) el.mic.checked = st.micOn;
+      el.micDevice.disabled = !st.micOn;
+      updateFoot();
+    });
   }
 
   function close() {
@@ -275,45 +370,48 @@
     if (el.modal) el.modal.hidden = true;
   }
 
+  function buildPayload() {
+    const picked = selectedSources();
+    return {
+      screens: picked.map((s) => ({ id: s.id, name: s.name })),
+      camera: st.cameraOn ? { deviceId: st.cameraDeviceId || null } : null,
+      mic: st.micOn ? { deviceId: st.micDeviceId || null } : null,
+      systemAudio: el.audio.checked && SL.info.audioLoopback !== false,
+      preset: el.preset.value,
+    };
+  }
+
   async function start() {
-    const preset = el.preset.value;
     const isCamera = st.kind === 'camera';
-    const src = isCamera ? null : st.sources.find((s) => s.id === st.selectedId);
-    if (!isCamera && !src) return;
-    const withAudio = !isCamera && el.audio.checked && SL.info.audioLoopback !== false;
+    if (isCamera && !st.cameraOn) {
+      st.cameraOn = true;
+      if (el.camOn) el.camOn.checked = true;
+    }
+    const payload = buildPayload();
+    const hasSource = payload.screens.length || payload.camera || payload.mic;
+    if (!hasSource) return;
+
+    // Выбранную камеру отпускаем: захват откроет её заново.
+    await stopCameraPreview();
 
     el.start.disabled = true;
     el.start.textContent = 'Запуск…';
 
     try {
-      await SL.saveSettings({ preset, shareAudio: withAudio });
-      // Камеру надо отпустить, иначе второй захват не получит устройство.
-      if (isCamera) await stopCameraPreview();
-
-      const payload = isCamera
-        ? { kind: 'camera', deviceId: el.camDevice.value || null }
-        : { sourceId: src.id, sourceName: src.name };
+      await SL.saveSettings({ preset: payload.preset, shareAudio: payload.systemAudio });
 
       if (st.intent === 'switch' && SL.Host.sharing) {
-        await SL.Host.switchSource(payload);
-        SL.toast('Источник изменён', 'ok', 2200);
+        await SL.Host.applySources(payload);
+        SL.toast('Источники обновлены', 'ok', 2200);
         close();
         return;
       }
 
-      await SL.Host.start({
-        ...payload,
-        preset,
-        withAudio,
-        code: st.forceCode,
-      });
+      await SL.Host.start({ ...payload, code: st.forceCode });
       st.forceCode = null;
       close();
       SL.showScreen('share');
       SL.App.renderHost();
-      if (withAudio && !SL.Host.hasAudio) {
-        SL.toast('Звук системы недоступен: Windows не отдал loopback', 'warn', 5000);
-      }
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
       SL.toast('Не удалось начать демонстрацию: ' + msg, 'err', 6000);
@@ -326,6 +424,16 @@
     }
   }
 
+  async function unlockMicLabels() {
+    try {
+      const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+      tmp.getTracks().forEach((t) => t.stop());
+    } catch {
+      /* пользователь запретил — не критично */
+    }
+    await fillDevices();
+  }
+
   SL.Picker = {
     init() {
       grab();
@@ -336,8 +444,15 @@
       el.search.addEventListener('input', render);
       el.refresh.addEventListener('click', load);
       el.start.addEventListener('click', start);
-      el.audio.addEventListener('change', () => SL.saveSettings({ shareAudio: el.audio.checked }));
-      el.preset.addEventListener('change', () => SL.saveSettings({ preset: el.preset.value }));
+      el.audio.addEventListener('change', () => {
+        SL.saveSettings({ shareAudio: el.audio.checked });
+        updateFoot();
+      });
+      el.preset.addEventListener('change', () => {
+        SL.saveSettings({ preset: el.preset.value });
+        updateFoot();
+      });
+
       if (el.camDevice) {
         el.camDevice.addEventListener('change', async () => {
           st.cameraDeviceId = el.camDevice.value;
@@ -345,18 +460,58 @@
           updateFoot();
         });
       }
-      if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
-        navigator.mediaDevices.addEventListener('devicechange', () => {
-          if (SL.Picker.isOpen() && st.kind === 'camera') fillCameraDevices();
+
+      if (el.camOn) {
+        el.camOn.addEventListener('change', async () => {
+          st.cameraOn = el.camOn.checked;
+          if (st.cameraOn) {
+            // Короткий доступ, чтобы Windows разрешил камеру и отдал названия устройств.
+            if (!st.cameraDeviceId) await startCameraPreview();
+            await stopCameraPreview();
+            await fillDevices();
+          }
+          updateFoot();
         });
       }
+
+      if (el.mic) {
+        el.mic.addEventListener('change', async () => {
+          st.micOn = el.mic.checked;
+          el.micDevice.disabled = !st.micOn;
+          if (st.micOn) {
+            if (!el.micDevice.options.length || !el.micDevice.value) await unlockMicLabels();
+            SL.toast('Микрофон будет передаваться зрителям', 'info', 3000);
+          }
+          updateFoot();
+        });
+      }
+      if (el.micDevice) {
+        el.micDevice.addEventListener('change', () => {
+          st.micDeviceId = el.micDevice.value;
+          updateFoot();
+        });
+      }
+
       el.modal.addEventListener('click', (e) => {
         if (e.target === el.modal || e.target.closest('[data-close]')) close();
       });
     },
+
+    /** Включить камеру программно (для вкладки «Камера»). */
+    enableCamera(on) {
+      st.cameraOn = !!on;
+      updateFoot();
+    },
+
     open,
     close,
     isOpen: () => el.modal && !el.modal.hidden,
+    get cameraOn() {
+      return st.cameraOn;
+    },
+    setCameraOn(on) {
+      st.cameraOn = !!on;
+    },
     setForceCode(code) {
       st.forceCode = code || null;
     },

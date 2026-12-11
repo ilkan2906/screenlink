@@ -17,15 +17,36 @@ const path = require('node:path');
 const fs = require('node:fs');
 const settings = require('./settings');
 const updater = require('./updater');
+const input = require('./input');
 
 const argv = process.argv.slice(1);
 const isSelfTest = argv.includes('--selftest');
 const isE2E = argv.includes('--e2e');
 const isUiShot = argv.includes('--uishot');
-const isTesting = isSelfTest || isE2E || isUiShot;
+const isE2EWeb = argv.includes('--e2e-web');
+const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb;
 
 const SRC_TYPES = ['screen', 'window'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PROTOCOL = 'screenlink';
+
+/** Достаёт код комнаты из ссылки screenlink://join/ABCD-EFGH. */
+function codeFromUrl(url) {
+  const match = /^screenlink:\/\/(?:join\/)?([A-Za-z0-9-]{4,20})/i.exec(String(url || ''));
+  return match ? match[1].replace(/-/g, '').toUpperCase() : null;
+}
+
+function registerProtocol() {
+  try {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient(PROTOCOL);
+    }
+  } catch (err) {
+    console.warn('[protocol] register failed:', err && err.message);
+  }
+}
 
 let tracePath = null;
 function trace(...parts) {
@@ -45,6 +66,7 @@ let tray = null;
 let sharingActive = false;
 let isQuitting = false;
 let trayHintShown = false;
+let injectedCount = 0;
 
 const showWindow = () => {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -269,7 +291,6 @@ function createWindow(opts = {}) {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
-
   return win;
 }
 
@@ -307,9 +328,50 @@ function registerIpc() {
     return true;
   });
 
+  ipcMain.on('input:inject', (_e, payload) => {
+    if (!payload || !Array.isArray(payload.events)) return;
+    injectedCount += payload.events.length;
+    if (isTesting) trace('inject', payload.events.length, 'events');
+    input.inject(payload.events, payload.sourceId || null);
+  });
+
+  ipcMain.handle('input:count', () => injectedCount);
+
+  ipcMain.handle('recording:save', async (event, payload) => {
+    const name = (payload && payload.name) || 'ScreenLink-recording.webm';
+    const bytes = payload && payload.bytes ? Buffer.from(payload.bytes) : null;
+    if (!bytes || !bytes.length) return { canceled: true };
+    if (isTesting) {
+      const target = path.join(testDir(), name);
+      fs.writeFileSync(target, bytes);
+      return { path: target, size: bytes.length };
+    }
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Сохранить запись демонстрации',
+      defaultPath: path.join(app.getPath('videos'), name),
+      filters: [{ name: 'WebM видео', extensions: ['webm'] }],
+    });
+    if (canceled || !filePath) return { canceled: true };
+    fs.writeFileSync(filePath, bytes);
+    return { path: filePath, size: bytes.length };
+  });
+
+  ipcMain.handle('viewer:newWindow', (_e, code) => {
+    const normalized = String(code || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+    const win = createWindow({ show: true, width: 1120, height: 760, query: { join: normalized } });
+    win.webContents.once('did-finish-load', () => win.show());
+    return true;
+  });
+
   ipcMain.on('share:state', (_e, sharing) => {
     sharingActive = !!sharing;
     updateTray();
+  });
+
+  ipcMain.on('app:open-deeplink', (_e, code) => {
+    if (mainWindow) mainWindow.show();
+    sendToRenderer('deeplink', code);
   });
 
   ipcMain.handle('app:autostart', (_e, enable) => {
@@ -420,6 +482,7 @@ async function runUiShot(win) {
 
   const result = { ok: true };
   try {
+    result.codec = await win.webContents.executeJavaScript('SL.test.codec()', true);
     result.home = await win.webContents.executeJavaScript('SL.test.uiHome()', true);
     await shot('ui-home');
 
@@ -444,6 +507,82 @@ async function runUiShot(win) {
   finishTest('uishot', result);
 }
 
+async function runE2EWeb() {
+  const http = require('node:http');
+  const root = path.join(app.getAppPath(), 'docs');
+  if (!fs.existsSync(path.join(root, 'index.html'))) {
+    finishTest('e2e-web', { ok: false, error: 'нет docs/ — выполните npm run build:web' });
+    return;
+  }
+
+  const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
+  const server = http.createServer((req, res) => {
+    const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    const file = path.join(root, urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, ''));
+    if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404).end('not found');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+
+  const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  let code = 'WEB';
+  for (let i = 0; i < 5; i++) code += ALPHA[Math.floor(Math.random() * ALPHA.length)];
+  const dir = testDir();
+
+  const hostWin = createWindow({ show: true, x: 40, y: 30, width: 520, height: 340, title: 'host (web test)', query: { preset: '720p30', source: 'screen', debug: '1' } });
+  const webWin = new BrowserWindow({
+    show: true,
+    x: 600,
+    y: 30,
+    width: 520,
+    height: 340,
+    title: 'web viewer (test)',
+    backgroundColor: '#080a10',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+  });
+  await waitLoaded(hostWin);
+
+  const out = { ok: false, code, port };
+  try {
+    out.hostStart = await hostWin.webContents.executeJavaScript(`SL.test.startHost(${JSON.stringify(code)})`, true);
+    await sleep(1200);
+    await webWin.loadURL(`http://127.0.0.1:${port}/?code=${code}`);
+
+    for (let i = 0; i < 40; i++) {
+      await sleep(1000);
+      out.webStats = await webWin.webContents.executeJavaScript('SL.Viewer.stats', true).catch(() => null);
+      out.webPlayer = await webWin.webContents.executeJavaScript('SL.Player.snapshot()', true).catch(() => null);
+      if (out.webStats && out.webStats.kbps > 50 && out.webStats.width > 0) break;
+    }
+    out.hostStats = await hostWin.webContents.executeJavaScript('SL.test.hostStats()', true).catch(() => null);
+    out.webUi = await webWin.webContents.executeJavaScript(
+      `({ videos: document.querySelectorAll('#player-tiles video').length, page: !!document.querySelector('.player'), hidden: document.getElementById('player').hidden })`,
+      true,
+    ).catch(() => null);
+    try {
+      const image = await webWin.webContents.capturePage();
+      fs.writeFileSync(path.join(dir, 'e2e-web.png'), image.toPNG());
+    } catch {
+      /* ignore */
+    }
+    out.ok = !!(
+      out.webStats && out.webStats.kbps > 50 && out.webStats.width > 0 &&
+      out.webPlayer && out.webPlayer.videos.length >= 1 && out.webPlayer.mainWidth > 0 &&
+      out.webUi && out.webUi.page && !out.webUi.hidden
+    );
+  } catch (err) {
+    out.error = String((err && err.message) || err);
+  } finally {
+    server.close();
+  }
+  finishTest('e2e-web', out);
+}
+
 async function runE2E() {
   // Восемь символов из алфавита комнат, чтобы код прошёл нормализацию.
   const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -453,6 +592,13 @@ async function runE2E() {
   const preset = presetArg ? presetArg.slice('--preset='.length) : '720p30';
   const sourceArg = argv.find((a) => a.startsWith('--source='));
   const source = sourceArg ? sourceArg.slice('--source='.length) : 'screen';
+  const intArg = (name, def) => {
+    const found = argv.find((a) => a.startsWith('--' + name + '='));
+    return found ? found.slice(name.length + 3) : def;
+  };
+  const screens = intArg('screens', '0');
+  const camera = intArg('camera', '0');
+  const mic = intArg('mic', '0');
   const dir = testDir();
 
   const shot = async (win, name) => {
@@ -464,7 +610,15 @@ async function runE2E() {
     }
   };
 
-  const hostWin = createWindow({ show: true, x: 40, y: 30, width: 520, height: 340, title: 'ScreenLink host (test)', query: { preset, debug: '1' } });
+  const hostWin = createWindow({
+    show: true,
+    x: 40,
+    y: 30,
+    width: 520,
+    height: 340,
+    title: 'ScreenLink host (test)',
+    query: { preset, source, screens, camera, mic, debug: '1', autoallow: '1' },
+  });
   const viewerWin = createWindow({ show: true, x: 600, y: 30, width: 440, height: 300, title: 'ScreenLink viewer 1 (test)', query: { debug: '1' } });
   const viewer2Win = createWindow({ show: true, x: 600, y: 350, width: 440, height: 300, title: 'ScreenLink viewer 2 (test)', query: { debug: '1' } });
   await Promise.all([waitLoaded(hostWin), waitLoaded(viewerWin), waitLoaded(viewer2Win)]);
@@ -488,16 +642,41 @@ async function runE2E() {
       if (bothViewers && bothAlive) break;
     }
 
-    // Проверяем смену источника на лету (replaceTrack без переподключения).
-    out.switchResult = await hostWin.webContents.executeJavaScript('SL.test.switchSource()', true).catch((e) => ({ ok: false, error: String(e) }));
-    await sleep(4000);
+    // Смена состава источников с пересогласованием (без переподключения зрителей).
+    out.viewer1UiBefore = await viewerWin.webContents.executeJavaScript('SL.test.viewerUi()', true).catch(() => null);
+
+    out.hostUi = await hostWin.webContents.executeJavaScript('SL.test.uiHome()', true).catch(() => null);
+    // сетка: все видео-дорожки в плитках
+    out.gridMode = await viewerWin.webContents.executeJavaScript('SL.test.playerMode("grid")', true).catch(() => null);
+    out.gridUi = await viewerWin.webContents.executeJavaScript('SL.test.viewerUi()', true).catch(() => null);
+    await viewerWin.webContents.executeJavaScript('SL.test.playerMode("single")', true).catch(() => null);
+
+    // удалённое управление: зритель просит, хост авто-разрешает
+    out.controlRequest = await viewerWin.webContents.executeJavaScript('SL.test.requestControl()', true).catch(() => null);
+    await sleep(2500);
+    out.controlState = await viewerWin.webContents.executeJavaScript('SL.test.controlUi()', true).catch(() => null);
+    out.controlState.hostAllowed = await hostWin.webContents
+      .executeJavaScript('SL.Host.viewers.some((v) => v.controlAllowed)', true)
+      .catch(() => null);
+    await viewerWin.webContents.executeJavaScript('SL.test.sendTestInput()', true).catch(() => null);
+    await sleep(1200);
+    out.injected = await viewerWin.webContents.executeJavaScript('SL.test.inputCount()', true).catch(() => null);
+
+    // запись демонстрации (в тестах сохраняется в test-output без диалога)
+    out.recordStart = await hostWin.webContents.executeJavaScript('SL.test.recordToggle()', true).catch(() => null);
+    await sleep(3000);
+    out.recordStop = await hostWin.webContents.executeJavaScript('SL.test.recordToggle()', true).catch(() => null);
+    await sleep(2500);
+    out.recordings = fs.readdirSync(dir).filter((f) => f.endsWith('.webm')).map((f) => ({ name: f, size: fs.statSync(path.join(dir, f)).size }));
+
+    out.switchResult = await hostWin.webContents.executeJavaScript('SL.test.applySourcesTest("camera")', true).catch((e) => ({ error: String(e) }));
+    await sleep(6000);
     out.afterSwitch = {
       hostViewers: (await hostWin.webContents.executeJavaScript('SL.test.hostStats()', true).catch(() => null) || {}).viewers,
       viewer1: await viewerWin.webContents.executeJavaScript('SL.test.viewerStats()', true).catch(() => null),
       viewer2: await viewer2Win.webContents.executeJavaScript('SL.test.viewerStats()', true).catch(() => null),
     };
 
-    out.hostUi = await hostWin.webContents.executeJavaScript('SL.test.uiHome()', true).catch(() => null);
     out.viewer1Ui = await viewerWin.webContents.executeJavaScript('SL.test.viewerUi()', true).catch(() => null);
     out.viewer2Ui = await viewer2Win.webContents.executeJavaScript('SL.test.viewerUi()', true).catch(() => null);
     await shot(hostWin, 'e2e-host');
@@ -521,6 +700,9 @@ async function runE2E() {
     out.viewer1Ui &&
     out.viewer1Ui.videoWidth > 0 &&
     out.viewer1Ui.playerVisible &&
+    out.viewer1UiBefore &&
+    out.viewer1UiBefore.player &&
+    out.viewer1UiBefore.player.videos.length >= 3 &&
     out.viewer2Ui &&
     out.viewer2Ui.videoWidth > 0 &&
     out.viewer2Ui.playerVisible &&
@@ -530,7 +712,20 @@ async function runE2E() {
     out.afterSwitch.viewer1.connectionState === 'connected' &&
     out.afterSwitch.viewer1.width > 0 &&
     out.afterSwitch.viewer2 &&
-    out.afterSwitch.viewer2.width > 0
+    out.afterSwitch.viewer2.width > 0 &&
+    out.afterSwitch.viewer1.kbps > 20 &&
+    out.controlState &&
+    out.controlState.state === 'allowed' &&
+    out.controlState.hostAllowed === true &&
+    typeof out.injected === 'number' &&
+    out.injected > 0 &&
+    out.gridUi &&
+    out.gridUi.player &&
+    out.gridUi.player.mode === 'grid' &&
+    out.gridUi.player.tiles >= 2 &&
+    out.recordings &&
+    out.recordings.length >= 1 &&
+    out.recordings[0].size > 1000
   );
   finishTest('e2e', out);
 }
@@ -541,16 +736,20 @@ if (!isTesting) {
   if (!gotLock) {
     app.quit();
   } else {
-    app.on('second-instance', () => {
+    app.on('second-instance', (_event, commandLine) => {
+      const linkCode = (commandLine || []).map(codeFromUrl).find(Boolean);
       if (mainWindow) {
         if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
         mainWindow.focus();
       }
+      if (linkCode) sendToRenderer('deeplink', linkCode);
     });
   }
 }
 
 app.whenReady().then(async () => {
+  registerProtocol();
   if (isTesting) {
     const dir = testDir();
     fs.mkdirSync(dir, { recursive: true });
@@ -576,6 +775,11 @@ app.whenReady().then(async () => {
     return;
   }
 
+  if (isE2EWeb) {
+    runE2EWeb();
+    return;
+  }
+
   if (isUiShot) {
     const win = createWindow({ show: true, width: 1120, height: 760, query: { debug: '1' } });
     win.webContents.once('did-finish-load', () => runUiShot(win));
@@ -589,6 +793,10 @@ app.whenReady().then(async () => {
   if (!hidden) mainWindow.webContents.once('did-finish-load', () => mainWindow.show());
   createTray();
 
+  if (startLink) {
+    mainWindow.webContents.once('did-finish-load', () => setTimeout(() => sendToRenderer('deeplink', startLink), 600));
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createWindow({ show: true });
@@ -598,6 +806,15 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  input.dispose();
+});
+
+// Ссылка screenlink://join/CODE — Windows отдаёт её в argv второго экземпляра.
+const startLink = process.argv.map(codeFromUrl).find(Boolean);
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  const linkCode = codeFromUrl(url);
+  if (linkCode) sendToRenderer('deeplink', linkCode);
 });
 
 app.on('window-all-closed', () => {

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ScreenLink — смотреть демонстрацию</title>
+    <meta name="description" content="Смотреть чужую демонстрацию экрана по коду — без установки приложения." />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./">
+        <span class="brand-mark"></span>
+        <span class="brand-name">ScreenLink</span>
+      </a>
+      <span class="brand-note">только просмотр · без установки</span>
+    </header>
+
+    <main>
+      <section class="join" id="join-box">
+        <h1>Смотреть демонстрацию</h1>
+        <p class="muted">Введи код из 8 символов, который прислал друг</p>
+        <form class="join-row" id="join-form">
+          <input
+            id="join-code"
+            class="input input--code"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="ABCD-EFGH"
+            maxlength="9"
+            inputmode="text"
+          />
+          <button class="btn btn--primary" type="submit" id="btn-join">Смотреть</button>
+        </form>
+        <div class="status" id="join-status"></div>
+        <p class="hint">
+          Демонстрация идёт напрямую с компьютера хоста (WebRTC). Серверу не передаётся ни видео, ни звук.
+        </p>
+      </section>
+
+      <section class="player" id="player" hidden>
+        <audio id="remote-audio" autoplay></audio>
+
+        <div class="player-stage mode-single" id="player-stage">
+          <div class="zoom-box" id="zoom-box">
+            <video id="remote-video" autoplay playsinline muted></video>
+          </div>
+          <div class="player-pip" id="player-pip" hidden>
+            <video id="remote-pip" autoplay playsinline muted></video>
+          </div>
+          <div class="player-tiles" id="player-tiles" hidden></div>
+          <div class="control-hint" id="control-hint" hidden></div>
+        </div>
+
+        <div class="player-overlay" id="player-overlay">
+          <div class="ov-top">
+            <span class="badge"><span class="dot"></span><span id="ov-host-name">Хост</span></span>
+            <div class="ov-actions">
+              <button class="btn btn--tiny" id="btn-grid" title="Все источники">Сетка</button>
+              <button class="btn btn--tiny" id="btn-control" title="Удалённое управление">Управление</button>
+              <button class="btn btn--tiny" id="btn-stats-toggle">Статистика</button>
+            </div>
+          </div>
+
+          <div class="player-chips" id="player-chips"></div>
+
+          <div class="ov-bottom">
+            <button class="icon-btn" id="btn-mute" title="Звук">🔊</button>
+            <input type="range" id="vol" min="0" max="100" value="100" />
+            <span class="spacer"></span>
+            <button class="icon-btn" id="btn-fullscreen" title="На весь экран">⛶</button>
+            <button class="btn btn--tiny btn--danger" id="btn-leave">Отключиться</button>
+          </div>
+
+          <pre class="stats" id="stats-box" hidden></pre>
+        </div>
+
+        <div class="player-msg" id="player-msg" hidden></div>
+      </section>
+    </main>
+
+    <script src="lib/state.js"></script>
+    <script src="lib/signal.js"></script>
+    <script src="lib/player.js"></script>
+    <script src="lib/viewer.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
