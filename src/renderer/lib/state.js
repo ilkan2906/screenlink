@@ -1,0 +1,227 @@
+'use strict';
+/* Общее состояние, настройки, утилиты. */
+(function () {
+  const SL = (window.SL = window.SL || {});
+
+  SL.$ = (sel, root = document) => root.querySelector(sel);
+  SL.$$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  // Пресеты качества: разрешение/кадры при захвате + битрейт на зрителя.
+  SL.PRESETS = {
+    '720p30': { label: '720p · 30 fps', short: '720p · 30', w: 1280, h: 720, fps: 30, mbps: 4 },
+    '1080p30': { label: '1080p · 30 fps', short: '1080p · 30', w: 1920, h: 1080, fps: 30, mbps: 6 },
+    '1080p60': { label: '1080p · 60 fps', short: '1080p · 60', w: 1920, h: 1080, fps: 60, mbps: 10 },
+    '1440p60': { label: '1440p · 60 fps', short: '1440p · 60', w: 2560, h: 1440, fps: 60, mbps: 16 },
+    '2160p60': { label: '4K · 60 fps', short: '4K · 60', w: 3840, h: 2160, fps: 60, mbps: 28 },
+  };
+
+  SL.FALLBACK_SETTINGS = {
+    nickname: '',
+    preset: '1080p60',
+    shareAudio: true,
+    customBitrateMbps: null,
+    signaling: { server: 'https://ntfy.sh' },
+  };
+
+  SL.settings = {
+    ...SL.FALLBACK_SETTINGS,
+    signaling: { ...SL.FALLBACK_SETTINGS.signaling },
+  };
+  SL.info = { platform: 'win32', version: '1.0.0', audioLoopback: true };
+
+  SL.loadSettings = async () => {
+    try {
+      const saved = await window.sl.getSettings();
+      SL.settings = {
+        ...SL.FALLBACK_SETTINGS,
+        ...(saved || {}),
+        signaling: { ...SL.FALLBACK_SETTINGS.signaling, ...((saved || {}).signaling || {}) },
+      };
+    } catch (err) {
+      console.warn('settings load failed', err);
+    }
+    return SL.settings;
+  };
+
+  SL.saveSettings = async (patch) => {
+    Object.assign(SL.settings, patch);
+    if (patch && patch.signaling) {
+      SL.settings.signaling = { ...SL.settings.signaling, ...patch.signaling };
+    }
+    try {
+      await window.sl.setSettings(patch);
+    } catch (err) {
+      console.warn('settings save failed', err);
+    }
+    return SL.settings;
+  };
+
+  SL.bitrateFor = (preset) => {
+    const custom = Number(SL.settings.customBitrateMbps);
+    if (custom > 0) return custom;
+    const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
+    return P.mbps;
+  };
+
+  /* ── коды комнат ── */
+
+  // Без похожих символов (0/O, 1/I/L) — код проще диктовать голосом.
+  const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  SL.ALPHABET = ALPHABET;
+
+  SL.makeCode = () => {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    let out = '';
+    for (const b of bytes) out += ALPHABET[b % ALPHABET.length];
+    return out;
+  };
+
+  SL.normalizeCode = (raw) => {
+    const cleaned = String(raw || '')
+      .toUpperCase()
+      .replace(/[^0-9A-Z]/g, '');
+    let out = '';
+    for (const ch of cleaned) {
+      if (ALPHABET.includes(ch)) out += ch;
+    }
+    return out.slice(0, 8);
+  };
+
+  SL.formatCode = (raw) => {
+    const c = SL.normalizeCode(raw);
+    return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c;
+  };
+
+  /* ── форматирование ── */
+
+  SL.fmtKbps = (kbps) => {
+    if (!kbps || kbps < 0) return '0 Мбит/с';
+    if (kbps >= 1000) return `${(kbps / 1000).toFixed(1)} Мбит/с`;
+    return `${Math.round(kbps)} Кбит/с`;
+  };
+
+  SL.fmtRes = (w, h) => (w && h ? `${w}×${h}` : '—');
+
+  SL.debug = new URLSearchParams(location.search).has('debug');
+
+  SL.log = (...args) => {
+    if (window.sl && window.sl.log) window.sl.log(...args);
+    else console.log(...args);
+  };
+
+  /* ── тосты ── */
+
+  SL.toast = (message, kind = 'info', ms = 3600) => {
+    const box = SL.$('#toasts');
+    if (!box) return;
+    const el = document.createElement('div');
+    el.className = `toast toast--${kind}`;
+    el.textContent = message;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.style.transition = 'opacity .2s, transform .2s';
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(6px)';
+      setTimeout(() => el.remove(), 220);
+    }, ms);
+  };
+
+  /* ── экраны ── */
+
+  SL.showScreen = (name) => {
+    for (const el of SL.$$('.screen')) {
+      el.classList.toggle('is-active', el.dataset.screen === name);
+    }
+    document.body.dataset.screen = name;
+    SL.currentScreen = name;
+  };
+
+  /* ── мелкие утилиты ── */
+
+  SL.initials = (name) => {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  };
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  SL.sleep = sleep;
+
+  /* ── WebRTC: конфигурация и ожидание ICE ── */
+
+  SL.pcConfig = () => ({
+    sdpSemantics: 'unified-plan',
+    iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+    iceCandidatePoolSize: 2,
+    bundlePolicy: 'max-bundle',
+  });
+
+  SL.waitIce = (pc, timeoutMs = 3000) =>
+    new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', check);
+        resolve();
+      };
+      const check = () => {
+        if (pc.iceGatheringState === 'complete') finish();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      pc.addEventListener('icegatheringstatechange', check);
+    });
+
+  /* ── упаковка сообщений сигнализации (gzip + base64) ── */
+
+  SL.gzip = async (bytes) => {
+    if (typeof CompressionStream === 'undefined') return null;
+    try {
+      const cs = new CompressionStream('gzip');
+      const stream = new Blob([bytes]).stream().pipeThrough(cs);
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    } catch {
+      return null;
+    }
+  };
+
+  SL.gunzip = async (bytes) => {
+    const ds = new DecompressionStream('gzip');
+    const stream = new Blob([bytes]).stream().pipeThrough(ds);
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  };
+
+  SL.b64encode = (bytes) => {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+
+  SL.b64decode = (text) => {
+    const binary = atob(text);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  };
+
+  SL.packMessage = async (obj) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    const packed = await SL.gzip(bytes);
+    const useGzip = packed && packed.length < bytes.length - 32;
+    return (useGzip ? 'z' : 'r') + SL.b64encode(useGzip ? packed : bytes);
+  };
+
+  SL.unpackMessage = async (text) => {
+    const flag = text[0];
+    let bytes = SL.b64decode(text.slice(1));
+    if (flag === 'z') bytes = await SL.gunzip(bytes);
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
+})();

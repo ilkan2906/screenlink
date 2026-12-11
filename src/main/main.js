@@ -1,0 +1,498 @@
+'use strict';
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  desktopCapturer,
+  session,
+  shell,
+  screen,
+  clipboard,
+} = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const settings = require('./settings');
+const updater = require('./updater');
+
+const argv = process.argv.slice(1);
+const isSelfTest = argv.includes('--selftest');
+const isE2E = argv.includes('--e2e');
+const isUiShot = argv.includes('--uishot');
+const isTesting = isSelfTest || isE2E || isUiShot;
+
+const SRC_TYPES = ['screen', 'window'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let tracePath = null;
+function trace(...parts) {
+  const line = `[${new Date().toISOString()}] ${parts.join(' ')}`;
+  console.log(line);
+  if (!tracePath || !isTesting) return;
+  try {
+    fs.appendFileSync(tracePath, line + '\n', 'utf8');
+  } catch {
+    /* ignore */
+  }
+}
+
+let mainWindow = null;
+let pick = { sourceId: null, audio: true }; // выбор пользователя из нашего пикера
+
+app.setAppUserModelId('ru.screenlink.app');
+
+/* ───────────────────────── источники захвата ───────────────────────── */
+
+function excludedSourceIds() {
+  const ids = new Set();
+  for (const win of BrowserWindow.getAllWindows()) {
+    try {
+      ids.add(win.getMediaSourceId());
+    } catch {
+      /* окно уже закрыто */
+    }
+  }
+  return ids;
+}
+
+async function listSources() {
+  const sources = await desktopCapturer.getSources({
+    types: SRC_TYPES,
+    thumbnailSize: { width: 480, height: 300 },
+    fetchWindowIcons: true,
+  });
+  const excluded = excludedSourceIds();
+  const displays = screen.getAllDisplays();
+
+  return sources
+    .filter((s) => !excluded.has(s.id))
+    .map((s) => {
+      const isScreen = s.id.startsWith('screen');
+      let size = null;
+      if (isScreen && s.display_id) {
+        const display = displays.find((d) => String(d.id) === String(s.display_id));
+        if (display) {
+          size = {
+            width: Math.round(display.size.width * display.scaleFactor),
+            height: Math.round(display.size.height * display.scaleFactor),
+          };
+        }
+      }
+      return {
+        id: s.id,
+        name: s.name,
+        kind: isScreen ? 'screen' : 'window',
+        size,
+        thumbnail: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : null,
+        icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
+      };
+    });
+}
+
+/**
+ * Подменяем системный диалог Chrome своим: рендерер уже знает, что выбрал
+ * пользователь, поэтому отдаём Chromium готовый источник (+ системный звук).
+ */
+function installCaptureHandler(ses) {
+  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+    if (permission === 'media' || permission === 'display-capture' || permission === 'speaker-selection') {
+      return callback(true);
+    }
+    return callback(false);
+  });
+
+  ses.setPermissionCheckHandler((_wc, permission) => {
+    return permission === 'media' || permission === 'display-capture' || permission === 'speaker-selection';
+  });
+
+  ses.setDisplayMediaRequestHandler(
+    (request, callback) => {
+      (async () => {
+        trace('capture handler: request for', request && request.video ? request.video.id || '(no id)' : '(no video)');
+        const sources = await desktopCapturer.getSources({
+          types: SRC_TYPES,
+          thumbnailSize: { width: 0, height: 0 },
+        });
+        let source = null;
+        if (request && request.video && request.video.id) {
+          source = sources.find((s) => s.id === request.video.id) || null;
+        }
+        if (!source && pick.sourceId) source = sources.find((s) => s.id === pick.sourceId) || null;
+        if (!source) source = sources.find((s) => s.id.startsWith('screen')) || sources[0] || null;
+        if (!source) {
+          callback(null);
+          return;
+        }
+        // Системный звук (loopback) поддержан только в Windows.
+        const wantAudio = pick.audio && process.platform === 'win32';
+        trace('capture handler: -> source', source.id, 'audio', wantAudio ? 'loopback' : 'none');
+        callback({ video: source, audio: wantAudio ? 'loopback' : undefined });
+      })().catch((err) => {
+        trace('capture handler failed:', String((err && err.message) || err));
+        callback(null);
+      });
+    },
+    { useSystemPicker: false },
+  );
+}
+
+/* ───────────────────────────── окно ───────────────────────────── */
+
+function createWindow(opts = {}) {
+  const win = new BrowserWindow({
+    width: opts.width || 1120,
+    height: opts.height || 760,
+    x: opts.x,
+    y: opts.y,
+    minWidth: 880,
+    minHeight: 620,
+    show: opts.show === undefined ? false : opts.show,
+    backgroundColor: '#0a0c12',
+    autoHideMenuBar: true,
+    title: opts.title || 'ScreenLink',
+    icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      spellcheck: false,
+    },
+  });
+
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), opts.query ? { query: opts.query } : undefined);
+
+  if (isTesting) {
+    win.webContents.on('console-message', (...args) => {
+      const first = args[0];
+      if (first && typeof first === 'object' && 'message' in first) {
+        trace('[console]', first.level, String(first.message).slice(0, 600), `${first.sourceId}:${first.lineNumber}`);
+      } else {
+        trace('[console]', args[1], String(args[2]).slice(0, 600), `${args[4]}:${args[3]}`);
+      }
+    });
+    win.webContents.on('did-fail-load', (_e, code, desc) => trace('did-fail-load', code, desc));
+    win.webContents.on('render-process-gone', (_e, details) => trace('render-process-gone', JSON.stringify(details)));
+  }
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('file://')) {
+      event.preventDefault();
+      if (/^https?:/i.test(url)) shell.openExternal(url);
+    }
+  });
+
+  win.once('ready-to-show', () => {
+    if (opts.show !== false) win.show();
+  });
+
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+
+  return win;
+}
+
+/* ───────────────────────────── IPC ───────────────────────────── */
+
+function registerIpc() {
+  ipcMain.handle('sources:list', () => listSources());
+
+  ipcMain.handle('capture:select', (_e, { id, audio }) => {
+    pick = { sourceId: id || null, audio: !!audio };
+    return { ok: true, audio: pick.audio && process.platform === 'win32' };
+  });
+
+  ipcMain.handle('settings:get', () => settings.read());
+  ipcMain.handle('settings:set', (_e, patch) => settings.write(patch || {}));
+
+  ipcMain.handle('app:info', () => ({
+    version: app.getVersion(),
+    name: app.getName(),
+    platform: process.platform,
+    arch: process.arch,
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    packaged: app.isPackaged,
+    audioLoopback: process.platform === 'win32',
+  }));
+
+  ipcMain.handle('app:openExternal', (_e, url) => {
+    if (typeof url === 'string' && /^https?:/i.test(url)) return shell.openExternal(url);
+    return null;
+  });
+
+  ipcMain.handle('app:copy', (_e, text) => {
+    clipboard.writeText(String(text == null ? '' : text));
+    return true;
+  });
+
+  ipcMain.handle('window:fullscreen', (event, flag) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) win.setFullScreen(!!flag);
+    return true;
+  });
+
+  ipcMain.handle('update:check', () => updater.check());
+  ipcMain.handle('update:install', () => {
+    updater.quitAndInstall();
+    return true;
+  });
+
+  ipcMain.on('app:log', (event, args) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const tag = win && win === mainWindow ? 'renderer' : 'renderer(aux)';
+    trace(`[${tag}]`, ...(Array.isArray(args) ? args : [args]));
+  });
+
+  ipcMain.on('test:result', (_e, data) => {
+    console.log('TEST_MESSAGE', JSON.stringify(data));
+  });
+}
+
+/* ───────────────────────────── тесты ───────────────────────────── */
+
+function testDir() {
+  // В упакованном приложении app.asar только для чтения — пишем в userData.
+  return app.isPackaged
+    ? path.join(app.getPath('userData'), 'test-output')
+    : path.join(app.getAppPath(), 'test-output');
+}
+
+function writeTestOutput(name, payload) {
+  const dir = testDir();
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(payload, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[test] cannot write output:', err);
+  }
+  console.log('TEST_RESULT ' + name + ' ' + JSON.stringify(payload));
+}
+
+function finishTest(name, payload) {
+  writeTestOutput(name, payload);
+  setTimeout(() => app.exit(payload && payload.ok ? 0 : 1), 300);
+}
+
+function waitLoaded(win) {
+  return new Promise((resolve) => {
+    if (!win.webContents.isLoadingMainFrame()) return resolve();
+    win.webContents.once('did-finish-load', () => resolve());
+    win.webContents.once('did-fail-load', () => resolve());
+    setTimeout(resolve, 8000);
+  });
+}
+
+async function runSelfTest(win) {
+  trace('selftest: page loaded');
+  await sleep(1200);
+  const started = Date.now();
+  let payload;
+  try {
+    payload = await Promise.race([
+      win.webContents.executeJavaScript('SL.test.captureProbe()', true),
+      sleep(30000).then(() => ({ ok: false, error: 'probe timeout 30s' })),
+    ]);
+    trace('selftest: probe done');
+  } catch (err) {
+    payload = { ok: false, error: String((err && err.message) || err) };
+    trace('selftest: probe failed', payload.error);
+  }
+  payload = payload || { ok: false, error: 'empty result' };
+  payload.ms = Date.now() - started;
+  finishTest('selftest', payload);
+}
+
+async function runUiShot(win) {
+  await waitLoaded(win);
+  await sleep(1500);
+  const dir = testDir();
+  const shot = async (name) => {
+    try {
+      const image = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
+    } catch (err) {
+      trace('screenshot failed', name, String((err && err.message) || err));
+    }
+  };
+
+  const result = { ok: true };
+  try {
+    result.home = await win.webContents.executeJavaScript('SL.test.uiHome()', true);
+    await shot('ui-home');
+
+    result.picker = await win.webContents.executeJavaScript('SL.test.uiPicker()', true);
+    await shot('ui-picker');
+
+    result.share = await win.webContents.executeJavaScript('SL.test.uiShare()', true);
+    await shot('ui-share');
+
+    result.watch = await win.webContents.executeJavaScript('SL.test.uiWatch()', true);
+    await shot('ui-watch');
+
+    result.settings = await win.webContents.executeJavaScript('SL.test.uiSettings()', true);
+    await shot('ui-settings');
+  } catch (err) {
+    result.ok = false;
+    result.error = String((err && err.message) || err);
+  }
+  finishTest('uishot', result);
+}
+
+async function runE2E() {
+  // Восемь символов из алфавита комнат, чтобы код прошёл нормализацию.
+  const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  let code = 'E2E';
+  for (let i = 0; i < 5; i++) code += ALPHA[Math.floor(Math.random() * ALPHA.length)];
+  const presetArg = argv.find((a) => a.startsWith('--preset='));
+  const preset = presetArg ? presetArg.slice('--preset='.length) : '720p30';
+  const dir = testDir();
+
+  const shot = async (win, name) => {
+    try {
+      const image = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
+    } catch (err) {
+      trace('screenshot failed', name, String((err && err.message) || err));
+    }
+  };
+
+  const hostWin = createWindow({ show: true, x: 40, y: 30, width: 520, height: 340, title: 'ScreenLink host (test)', query: { preset, debug: '1' } });
+  const viewerWin = createWindow({ show: true, x: 600, y: 30, width: 440, height: 300, title: 'ScreenLink viewer 1 (test)', query: { debug: '1' } });
+  const viewer2Win = createWindow({ show: true, x: 600, y: 350, width: 440, height: 300, title: 'ScreenLink viewer 2 (test)', query: { debug: '1' } });
+  await Promise.all([waitLoaded(hostWin), waitLoaded(viewerWin), waitLoaded(viewer2Win)]);
+  await sleep(600);
+
+  const out = { ok: false, code, preset };
+  try {
+    out.hostStart = await hostWin.webContents.executeJavaScript(`SL.test.startHost(${JSON.stringify(code)})`, true);
+    await sleep(1200);
+    out.viewer1Join = await viewerWin.webContents.executeJavaScript(`SL.test.join(${JSON.stringify(code)})`, true);
+    await sleep(1500);
+    out.viewer2Join = await viewer2Win.webContents.executeJavaScript(`SL.test.join(${JSON.stringify(code)})`, true);
+
+    for (let i = 0; i < 45; i++) {
+      await sleep(1000);
+      out.hostStats = await hostWin.webContents.executeJavaScript('SL.test.hostStats()', true).catch(() => null);
+      out.viewer1 = await viewerWin.webContents.executeJavaScript('SL.test.viewerStats()', true).catch(() => null);
+      out.viewer2 = await viewer2Win.webContents.executeJavaScript('SL.test.viewerStats()', true).catch(() => null);
+      const bothViewers = out.hostStats && out.hostStats.viewers === 2;
+      const bothAlive = [out.viewer1, out.viewer2].every((s) => s && s.kbps > 50 && s.width > 0);
+      if (bothViewers && bothAlive) break;
+    }
+
+    // Проверяем смену источника на лету (replaceTrack без переподключения).
+    out.switchResult = await hostWin.webContents.executeJavaScript('SL.test.switchSource()', true).catch((e) => ({ ok: false, error: String(e) }));
+    await sleep(4000);
+    out.afterSwitch = {
+      hostViewers: (await hostWin.webContents.executeJavaScript('SL.test.hostStats()', true).catch(() => null) || {}).viewers,
+      viewer1: await viewerWin.webContents.executeJavaScript('SL.test.viewerStats()', true).catch(() => null),
+      viewer2: await viewer2Win.webContents.executeJavaScript('SL.test.viewerStats()', true).catch(() => null),
+    };
+
+    out.hostUi = await hostWin.webContents.executeJavaScript('SL.test.uiHome()', true).catch(() => null);
+    out.viewer1Ui = await viewerWin.webContents.executeJavaScript('SL.test.viewerUi()', true).catch(() => null);
+    out.viewer2Ui = await viewer2Win.webContents.executeJavaScript('SL.test.viewerUi()', true).catch(() => null);
+    await shot(hostWin, 'e2e-host');
+    await shot(viewerWin, 'e2e-viewer1');
+    await shot(viewer2Win, 'e2e-viewer2');
+  } catch (err) {
+    out.error = String((err && err.message) || err);
+    finishTest('e2e', out);
+    return;
+  }
+
+  out.ok = !!(
+    out.hostStats &&
+    out.hostStats.viewers === 2 &&
+    out.viewer1 &&
+    out.viewer1.kbps > 50 &&
+    out.viewer1.width > 0 &&
+    out.viewer2 &&
+    out.viewer2.kbps > 50 &&
+    out.viewer2.width > 0 &&
+    out.viewer1Ui &&
+    out.viewer1Ui.videoWidth > 0 &&
+    out.viewer1Ui.playerVisible &&
+    out.viewer2Ui &&
+    out.viewer2Ui.videoWidth > 0 &&
+    out.viewer2Ui.playerVisible &&
+    out.afterSwitch &&
+    out.afterSwitch.hostViewers === 2 &&
+    out.afterSwitch.viewer1 &&
+    out.afterSwitch.viewer1.connectionState === 'connected' &&
+    out.afterSwitch.viewer1.width > 0 &&
+    out.afterSwitch.viewer2 &&
+    out.afterSwitch.viewer2.width > 0
+  );
+  finishTest('e2e', out);
+}
+/* ───────────────────────────── запуск ───────────────────────────── */
+
+if (!isTesting) {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+  } else {
+    app.on('second-instance', () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
+  }
+}
+
+app.whenReady().then(async () => {
+  if (isTesting) {
+    const dir = testDir();
+    fs.mkdirSync(dir, { recursive: true });
+    tracePath = path.join(dir, (isSelfTest ? 'selftest' : 'e2e') + '.trace.log');
+    try {
+      fs.writeFileSync(tracePath, '');
+    } catch {
+      /* ignore */
+    }
+  }
+  trace('ready, testing=', isTesting);
+  installCaptureHandler(session.defaultSession);
+  registerIpc();
+
+  if (isSelfTest) {
+    const win = createWindow({ show: false });
+    win.webContents.once('did-finish-load', () => runSelfTest(win));
+    return;
+  }
+
+  if (isE2E) {
+    runE2E();
+    return;
+  }
+
+  if (isUiShot) {
+    const win = createWindow({ show: true, width: 1120, height: 760, query: { debug: '1' } });
+    win.webContents.once('did-finish-load', () => runUiShot(win));
+    return;
+  }
+
+  updater.init(() => mainWindow);
+  mainWindow = createWindow({ show: true });
+  mainWindow.webContents.once('did-finish-load', () => mainWindow.show());
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      mainWindow = createWindow({ show: true });
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

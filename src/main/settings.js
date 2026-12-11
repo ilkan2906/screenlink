@@ -1,0 +1,60 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { app } = require('electron');
+
+const DEFAULTS = {
+  nickname: '',
+  preset: '1080p60',
+  shareAudio: true,
+  customBitrateMbps: null,
+  signaling: {
+    server: 'https://ntfy.sh',
+  },
+  turn: {
+    url: '',
+    username: '',
+    credential: '',
+  },
+};
+
+function file() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function read() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file(), 'utf8'));
+    return {
+      ...DEFAULTS,
+      ...raw,
+      signaling: { ...DEFAULTS.signaling, ...(raw.signaling || {}) },
+      turn: { ...DEFAULTS.turn, ...(raw.turn || {}) },
+    };
+  } catch {
+    return {
+      ...DEFAULTS,
+      signaling: { ...DEFAULTS.signaling },
+      turn: { ...DEFAULTS.turn },
+    };
+  }
+}
+
+function write(patch) {
+  const prev = read();
+  const next = {
+    ...prev,
+    ...patch,
+    signaling: { ...prev.signaling, ...(patch && patch.signaling) },
+    turn: { ...prev.turn, ...(patch && patch.turn) },
+  };
+  try {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file(), JSON.stringify(next, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[settings] write failed:', err);
+  }
+  return next;
+}
+
+module.exports = { DEFAULTS, read, write, file };

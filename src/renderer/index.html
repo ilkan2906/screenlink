@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>ScreenLink</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: blob: mediastream:; connect-src 'self' file: data: blob: https: wss: http: ws:; font-src 'self' file:;"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-monitor" viewBox="0 0 24 24">
+        <rect x="2.8" y="4" width="18.4" height="12.6" rx="2.4" />
+        <path d="M9 20.5h6M12 16.6v3.9" />
+      </symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24">
+        <path d="M2.2 12S6 5.6 12 5.6 21.8 12 21.8 12 18 18.4 12 18.4 2.2 12 2.2 12Z" />
+        <circle cx="12" cy="12" r="2.9" />
+      </symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.1" />
+        <path d="M12 2.8v2.4M12 18.8v2.4M4.6 4.6l1.7 1.7M17.7 17.7l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.6 19.4l1.7-1.7M17.7 6.3l1.7-1.7" />
+      </symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M9 5.5 15.5 12 9 18.5" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="11.5" height="11.5" rx="2.4" />
+        <path d="M15.4 6.2A2.6 2.6 0 0 0 12.8 3.6H6.4A2.6 2.6 0 0 0 3.8 6.2v6.4a2.6 2.6 0 0 0 2.6 2.6" />
+      </symbol>
+      <symbol id="i-swap" viewBox="0 0 24 24">
+        <path d="M3.8 8.4h13.6l-3.4-3.4M20.2 15.6H6.6l3.4 3.4" />
+      </symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.6" /></symbol>
+      <symbol id="i-volume" viewBox="0 0 24 24">
+        <path d="M4 9.4h3.2L12.2 5v14L7.2 14.6H4z" />
+        <path d="M16 8.6a4.8 4.8 0 0 1 0 6.8" />
+      </symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24">
+        <path d="M4 9.4h3.2L12.2 5v14L7.2 14.6H4z" />
+        <path d="M16.4 9.6l4.4 4.8M20.8 9.6l-4.4 4.8" />
+      </symbol>
+      <symbol id="i-full" viewBox="0 0 24 24">
+        <path d="M4 9.2V4h5.2M20 9.2V4h-5.2M4 14.8V20h5.2M20 14.8V20h-5.2" />
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M20 12a8 8 0 1 1-2.7-6" />
+        <path d="M20.4 4.4v4.2h-4.2" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.8 12.6 9.4 17.2 19.2 7.2" /></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.8v10.4M7.6 10.6 12 15l4.4-4.4M4.6 19.4h14.8" /></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8.4" r="3.2" />
+        <path d="M3.2 19.6c0-3.2 2.6-5.4 5.8-5.4s5.8 2.2 5.8 5.4" />
+        <path d="M16.4 5.6a3.1 3.1 0 0 1 0 5.7M18 14.6c1.9.6 3.2 2.3 3.2 5" />
+      </symbol>
+    </svg>
+
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-logo" src="../../assets/icon.png" alt="" />
+        <span class="brand-name">ScreenLink</span>
+        <span class="brand-ver" id="app-version"></span>
+      </div>
+      <div class="top-actions">
+        <button class="btn btn--tiny btn--update" id="btn-update" hidden>
+          <svg class="ic"><use href="#i-download" /></svg><span id="update-label">Обновление</span>
+        </button>
+        <button class="icon-btn" id="btn-settings" title="Настройки">
+          <svg class="ic"><use href="#i-gear" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="app">
+      <!-- ───────────── главный экран ───────────── -->
+      <section class="screen" data-screen="home">
+        <div class="hero">
+          <h1>Покажи свой экран друзьям</h1>
+          <p class="hero-sub">
+            Целый экран или отдельное окно, со звуком системы. Без аккаунта — видео идёт напрямую
+            между компьютерами.
+          </p>
+
+          <div class="choices">
+            <button class="choice" id="btn-share">
+              <span class="choice-ico"><svg class="ic ic--lg"><use href="#i-monitor" /></svg></span>
+              <span class="choice-body">
+                <span class="choice-title">Показать экран</span>
+                <span class="choice-desc">Выбрать экран или окно и получить код</span>
+              </span>
+              <svg class="ic choice-arrow"><use href="#i-arrow" /></svg>
+            </button>
+
+            <button class="choice" id="btn-watch">
+              <span class="choice-ico choice-ico--alt"><svg class="ic ic--lg"><use href="#i-eye" /></svg></span>
+              <span class="choice-body">
+                <span class="choice-title">Смотреть</span>
+                <span class="choice-desc">Ввести код, который прислал друг</span>
+              </span>
+              <svg class="ic choice-arrow"><use href="#i-arrow" /></svg>
+            </button>
+          </div>
+
+          <div class="hints">
+            <div class="hint">
+              <span class="hint-k">Качество</span>
+              <span class="hint-v" id="home-preset">1080p · 60 fps</span>
+            </div>
+            <div class="hint">
+              <span class="hint-k">Соединение</span>
+              <span class="hint-v">P2P, напрямую</span>
+            </div>
+            <div class="hint">
+              <span class="hint-k">Звук</span>
+              <span class="hint-v" id="home-audio">системный</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── идёт демонстрация ───────────── -->
+      <section class="screen" data-screen="share">
+        <div class="share-layout">
+          <div class="stage">
+            <video id="host-preview" autoplay muted playsinline></video>
+            <div class="stage-top">
+              <span class="badge badge--live"><span class="dot"></span>Демонстрация идёт</span>
+              <span class="badge" id="host-source-name">—</span>
+            </div>
+          </div>
+
+          <aside class="side">
+            <div class="panel">
+              <div class="panel-label">Код для друзей</div>
+              <div class="code-row">
+                <output class="code" id="room-code">····-····</output>
+                <button class="icon-btn" id="btn-copy-code" title="Скопировать код">
+                  <svg class="ic"><use href="#i-copy" /></svg>
+                </button>
+              </div>
+              <div class="panel-note">Друг нажимает «Смотреть» и вводит этот код</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-label">Зрители</span>
+                <span class="pill" id="viewer-count">0</span>
+              </div>
+              <ul class="viewers" id="viewer-list">
+                <li class="empty">Пока никого — отправь код другу</li>
+              </ul>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-label">Звук системы</span>
+                <span class="pill" id="audio-state">выкл</span>
+              </div>
+              <div class="meter"><div class="meter-fill" id="audio-meter"></div></div>
+            </div>
+
+            <div class="row-actions">
+              <button class="btn btn--ghost" id="btn-switch-source">
+                <svg class="ic"><use href="#i-swap" /></svg>Сменить источник
+              </button>
+              <button class="btn btn--danger" id="btn-stop-share">
+                <svg class="ic"><use href="#i-stop" /></svg>Остановить
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ───────────── просмотр ───────────── -->
+      <section class="screen" data-screen="watch">
+        <div class="join" id="join-box">
+          <h2>Подключиться к демонстрации</h2>
+          <p class="muted">Введи код из 8 символов, который прислал друг</p>
+          <div class="join-row">
+            <input
+              id="join-code"
+              class="input input--code"
+              inputmode="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="ABCD-EFGH"
+              maxlength="9"
+            />
+            <button class="btn btn--primary" id="btn-join">Смотреть</button>
+          </div>
+          <div class="join-status" id="join-status"></div>
+          <button class="link-btn" id="btn-back-home">← на главный экран</button>
+        </div>
+
+        <div class="player" id="player" hidden>
+          <video id="remote-video" autoplay playsinline></video>
+          <div class="player-overlay" id="player-overlay">
+            <div class="ov-top">
+              <span class="badge badge--live"><span class="dot"></span><span id="ov-host-name">Хост</span></span>
+              <button class="btn btn--tiny" id="btn-stats-toggle">Статистика</button>
+            </div>
+            <div class="ov-bottom">
+              <button class="icon-btn" id="btn-mute" title="Звук">
+                <svg class="ic"><use href="#i-volume" /></svg>
+              </button>
+              <input type="range" id="vol" min="0" max="100" value="100" class="range" />
+              <span class="ov-spacer"></span>
+              <button class="icon-btn" id="btn-fullscreen" title="На весь экран">
+                <svg class="ic"><use href="#i-full" /></svg>
+              </button>
+              <button class="btn btn--tiny btn--danger" id="btn-leave">Отключиться</button>
+            </div>
+            <pre class="stats" id="stats-box" hidden></pre>
+          </div>
+          <div class="player-msg" id="player-msg" hidden></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ───────────── выбор источника ───────────── -->
+    <div class="modal" id="modal-picker" hidden>
+      <div class="modal-card modal-card--wide" role="dialog" aria-label="Выбор источника">
+        <div class="modal-head">
+          <h3 id="picker-title">Что показать?</h3>
+          <div class="seg" id="picker-tabs">
+            <button class="seg-btn is-active" data-kind="screen">Экраны</button>
+            <button class="seg-btn" data-kind="window">Окна</button>
+          </div>
+          <button class="icon-btn" id="btn-refresh" title="Обновить список">
+            <svg class="ic"><use href="#i-refresh" /></svg>
+          </button>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+
+        <div class="picker-toolbar">
+          <input id="picker-search" class="input" placeholder="Поиск окна…" />
+          <label class="check" id="audio-wrap">
+            <input type="checkbox" id="picker-audio" checked />
+            <span>Звук системы</span>
+          </label>
+          <select id="picker-preset" class="input select" title="Качество"></select>
+        </div>
+
+        <div class="grid" id="picker-grid"></div>
+
+        <div class="modal-foot">
+          <span class="muted" id="picker-hint">Выбери экран или окно</span>
+          <button class="btn btn--primary" id="btn-start-share" disabled>Начать демонстрацию</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───────────── настройки ───────────── -->
+    <div class="modal" id="modal-settings" hidden>
+      <div class="modal-card" role="dialog" aria-label="Настройки">
+        <div class="modal-head">
+          <h3>Настройки</h3>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+
+        <div class="form">
+          <label class="field">
+            <span class="field-label">Твоё имя (видят зрители)</span>
+            <input class="input" id="set-nick" maxlength="24" placeholder="Например, Ильназ" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">Качество по умолчанию</span>
+            <select class="input select" id="set-preset"></select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Битрейт на зрителя, Мбит/с (пусто = авто)</span>
+            <input class="input" id="set-bitrate" type="number" min="1" max="60" step="1" placeholder="авто" />
+          </label>
+
+          <label class="check">
+            <input type="checkbox" id="set-audio" />
+            <span>Захватывать звук системы</span>
+          </label>
+
+          <details class="advanced">
+            <summary>Сервер сигнализации (для продвинутых)</summary>
+            <div class="form-grid">
+              <label class="field field--wide">
+                <span class="field-label">Адрес сервера ntfy</span>
+                <input class="input" id="set-signal-server" placeholder="https://ntfy.sh" />
+              </label>
+            </div>
+            <p class="panel-note">
+              По умолчанию используется бесплатный публичный ntfy.sh — без аккаунта и токенов.
+              Свой сервер (self-hosted ntfy, тоже бесплатный) полностью убирает зависимость
+              от чужого сервиса. Медиа по нему не идёт — только коды и WebRTC-согласование.
+            </p>
+          </details>
+
+          <details class="advanced">
+            <summary>TURN-сервер (если друг не подключается)</summary>
+            <div class="form-grid">
+              <label class="field field--wide">
+                <span class="field-label">URL (turn:host:3478?transport=udp,turns:host:5349)</span>
+                <input class="input" id="set-turn-url" placeholder="не задан" />
+              </label>
+              <label class="field">
+                <span class="field-label">Логин</span>
+                <input class="input" id="set-turn-user" />
+              </label>
+              <label class="field">
+                <span class="field-label">Пароль</span>
+                <input class="input" id="set-turn-pass" />
+              </label>
+            </div>
+            <p class="panel-note">
+              Прямое соединение проходит в большинстве случаев (через STUN). TURN нужен, если у
+              кого-то жёсткий NAT или мобильный интернет — тогда видео пойдёт через этот сервер.
+            </p>
+          </details>
+
+          <div class="panel-note" id="settings-info"></div>
+        </div>
+
+        <div class="modal-foot">
+          <button class="btn btn--ghost" id="btn-check-updates">Проверить обновления</button>
+          <button class="btn btn--primary" id="btn-save-settings">Готово</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toasts" id="toasts"></div>
+
+    <script src="lib/state.js"></script>
+    <script src="lib/signal.js"></script>
+    <script src="lib/picker.js"></script>
+    <script src="lib/host.js"></script>
+    <script src="lib/viewer.js"></script>
+    <script src="lib/app.js"></script>
+  </body>
+</html>

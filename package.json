@@ -1,0 +1,111 @@
+{
+  "name": "screenlink",
+  "productName": "ScreenLink",
+  "version": "1.0.0",
+  "description": "Демонстрация экрана для друзей: выбор экрана или окна, звук системы, P2P без аккаунта.",
+  "main": "src/main/main.js",
+  "author": {
+    "name": "ScreenLink",
+    "email": "screenlink@example.com"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ilkan2906/screenlink.git"
+  },
+  "homepage": "https://github.com/ilkan2906/screenlink#readme",
+  "bugs": {
+    "url": "https://github.com/ilkan2906/screenlink/issues"
+  },
+  "keywords": [
+    "screen-sharing",
+    "webrtc",
+    "electron",
+    "p2p",
+    "screenshare"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "electron .",
+    "check": "node tools/check-syntax.js",
+    "selftest": "electron . --selftest",
+    "e2e": "electron . --e2e",
+    "uishot": "electron . --uishot",
+    "icons": "node tools/make-icons.js",
+    "dist": "electron-builder --win --publish never",
+    "dist:all": "electron-builder -wml --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "ru.screenlink.app",
+    "productName": "ScreenLink",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/icon.png",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/.cache/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "ScreenLink",
+      "artifactName": "ScreenLink-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.icns",
+      "category": "public.app-category.social-networking"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "assets/icon.png",
+      "category": "Network"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ilkan2906",
+        "repo": "screenlink",
+        "releaseType": "release"
+      }
+    ]
+  }
+}
