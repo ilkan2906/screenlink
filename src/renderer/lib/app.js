@@ -338,6 +338,10 @@
       } catch (err) {
         SL.toast('Микрофон недоступен: ' + ((err && err.message) || err), 'err', 5000);
       }
+      if (SL.Voice && SL.Voice.micOn) {
+        const lvl = (SL.Noise && SL.Noise.LEVELS[SL.Noise.level] && SL.Noise.LEVELS[SL.Noise.level].label) || 'выкл';
+        SL.toast('Микрофон включён · шумоизоляция: ' + lvl, 'info', 2600);
+      }
       this.renderParticipants();
     },
 
@@ -861,6 +865,7 @@
           nickname: $('#set-nick').value.trim().slice(0, 24),
           preset: $('#set-preset').value,
           shareAudio: $('#set-audio').checked,
+          noiseLevel: $('#set-noise').value,
           customBitrateMbps: bitrate,
           closeToTray: $('#set-tray').checked,
           forceRelay: $('#set-relay').checked,
@@ -880,6 +885,16 @@
         }
         modal.hidden = true;
         this.renderPresetLabels();
+        // Если микрофон уже включён — перезапускаем его с новым уровнем шумоизоляции.
+        if (SL.Voice && SL.Voice.micOn) {
+          try {
+            const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
+            if (isOwner) await SL.Host.enableMic();
+            else await SL.Viewer.enableMic();
+          } catch {
+            /* ignore */
+          }
+        }
         SL.toast('Настройки сохранены', 'ok', 2000);
       });
 
@@ -911,6 +926,8 @@
       audio.disabled = SL.info.audioLoopback === false;
       audio.parentElement.classList.toggle('is-disabled', SL.info.audioLoopback === false);
 
+      const noise = $('#set-noise');
+      if (noise) noise.value = SL.settings.noiseLevel || 'medium';
       $('#set-tray').checked = SL.settings.closeToTray !== false;
       $('#set-relay').checked = !!SL.settings.forceRelay;
       $('#set-stun').value = SL.settings.stunUrl || '';

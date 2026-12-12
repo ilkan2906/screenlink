@@ -433,6 +433,16 @@
             <input class="input" id="set-bitrate" type="number" min="1" max="60" step="1" placeholder="авто" />
           </label>
 
+          <label class="field">
+            <span class="field-label">Шумоизоляция микрофона</span>
+            <select class="input select" id="set-noise">
+              <option value="off">Выключена</option>
+              <option value="soft">Мягко — слышно всё, шум чуть тише</option>
+              <option value="medium">Средне — как в Discord по умолчанию</option>
+              <option value="strong">Сильно — только голос рядом с микрофоном</option>
+            </select>
+          </label>
+
           <label class="check">
             <input type="checkbox" id="set-audio" />
             <span>Захватывать звук системы</span>
@@ -503,6 +513,7 @@
     <script src="lib/picker.js"></script>
     <script src="lib/player.js"></script>
     <script src="lib/host.js"></script>
+    <script src="lib/noise.js"></script>
     <script src="lib/voice.js"></script>
     <script src="lib/viewer.js"></script>
     <script src="lib/app.js"></script>

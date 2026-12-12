@@ -569,6 +569,7 @@ async function runE2EVoice() {
     out.mic2 = await js(v2, 'SL.test.micOn()');
     await sleep(8000);
 
+    out.noise = await js(v1, 'SL.Voice.stats().noise');
     out.masterMuteOff = await js(v1, 'SL.test.masterMute()');
     await sleep(1200);
     out.masterMuteOn = await js(v1, 'SL.test.masterMute()');
@@ -607,6 +608,7 @@ async function runE2EVoice() {
       out.stopShare && out.stopShare.voiceOnly === true &&
       out.afterStop1 && out.afterStop1.videos === 0 && out.afterStop1.voiceRoomHidden === false &&
       out.afterStop1.voice.peers.every((p) => p.state === 'connected') &&
+      out.noise && out.noise.active === true && out.noise.level === 'medium' &&
       out.masterMuteOff && out.masterMuteOff.masterMuted === true && out.masterMuteOff.micMuted === true &&
       out.masterMuteOn && out.masterMuteOn.masterMuted === false &&
       out.afterStop2 && out.afterStop2.videos === 0

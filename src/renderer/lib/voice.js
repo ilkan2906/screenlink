@@ -260,7 +260,18 @@
         video: false,
       });
       micStream = stream;
-      micTrack = stream.getAudioTracks()[0];
+      const rawTrack = stream.getAudioTracks()[0];
+      if (rawTrack) rawTrack.contentHint = 'speech';
+
+      // Шумоизоляция: обработанная дорожка подменяет микрофон в соединениях.
+      const wanted = (SL.settings && SL.settings.noiseLevel) || 'medium';
+      let processed = null;
+      try {
+        processed = SL.Noise && wanted !== 'off' ? SL.Noise.process(stream, wanted) : null;
+      } catch (err) {
+        console.warn('[voice] noise suppression failed', err && err.message);
+      }
+      micTrack = processed || rawTrack;
       if (micTrack) {
         micTrack.contentHint = 'speech';
         micTrack.enabled = !muted;
@@ -280,6 +291,7 @@
     },
 
     disableMic() {
+      if (SL.Noise) SL.Noise.dispose();
       if (micTrack) {
         for (const p of peers.values()) {
           for (const sender of p.pc.getSenders()) sender.replaceTrack(null).catch(() => {});
@@ -387,6 +399,7 @@
       return {
         selfId,
         mic: !!micTrack,
+        noise: SL.Noise ? SL.Noise.stats() : null,
         muted,
         peers: Array.from(peers.values()).map((p) => ({
           vid: p.vid,

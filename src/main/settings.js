@@ -7,6 +7,7 @@ const DEFAULTS = {
   nickname: '',
   preset: '1080p60',
   shareAudio: true,
+  noiseLevel: 'medium',
   customBitrateMbps: null,
   signaling: {
     server: 'https://ntfy.sh',
