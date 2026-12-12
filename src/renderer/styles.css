@@ -2437,3 +2437,30 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
 /* Управление переносится и не вылезает за пределы панели */
 .room.dc .room-controls { overflow: hidden; }
 .room.dc .ctl-btn { flex: 0 1 auto; }
+
+/* ─────────── верхняя панель: кнопка «Обновить» не должна пропадать ─────────── */
+
+.topbar {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.brand { min-width: 0; flex: 0 1 auto; }
+.brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+#btn-update { flex: none; }
+
+@media (max-width: 1180px) {
+  #hotkey-hint { display: none !important; }
+}
+@media (max-width: 860px) {
+  .brand-name { display: none; }
+  .topbar { padding: 10px 12px; gap: 10px; }
+}
+@media (max-width: 620px) {
+  .brand-ver { display: none; }
+  #room-badge { display: none; }
+}

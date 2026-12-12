@@ -2194,8 +2194,36 @@
       const btn = $('#btn-update');
       if (!btn) return;
       btn.addEventListener('click', async () => {
-        if (btn.dataset.ready === '1') await window.sl.installUpdate();
-        else SL.toast('Обновление скачивается, подожди немного', 'info', 3000);
+        if (btn.dataset.ready === '1') {
+          await window.sl.installUpdate();
+          return;
+        }
+        if (btn.dataset.busy === '1') {
+          SL.toast('Обновление скачивается, подожди немного', 'info', 3000);
+          return;
+        }
+        // Ручная проверка: кнопка видна всегда.
+        btn.dataset.busy = '1';
+        const label = $('#update-label');
+        if (label) label.textContent = 'Проверяем…';
+        try {
+          const res = await window.sl.checkUpdates();
+          if (!res || res.status === 'dev') {
+            SL.toast('Проверка обновлений работает только в установленной версии', 'info', 4000);
+          } else if (res.status === 'error') {
+            SL.toast('Не удалось проверить обновления: ' + (res.message || 'нет сети'), 'error', 5000);
+          } else if (res.version && res.version === SL.info.version) {
+            SL.toast('У тебя последняя версия ' + SL.info.version, 'ok', 3500);
+          } else if (res.version) {
+            SL.toast('Найдено обновление ' + res.version + ' — качаем…', 'info', 3500);
+          }
+        } catch (err) {
+          SL.toast('Ошибка проверки: ' + ((err && err.message) || err), 'error', 5000);
+        } finally {
+          btn.dataset.busy = '0';
+          const l2 = $('#update-label');
+          if (l2 && btn.dataset.ready !== '1') l2.textContent = 'Обновления';
+        }
       });
       window.sl.onUpdate((d) => this.onUpdateEvent(d));
     },
@@ -2204,18 +2232,28 @@
       const btn = $('#btn-update');
       const label = $('#update-label');
       if (!btn || !data) return;
-      if (data.status === 'available') {
-        btn.hidden = false;
+      // Кнопка больше не скрывается: она либо предлагает обновление, либо проверяет его.
+      btn.hidden = false;
+      if (data.status === 'checking') {
+        if (btn.dataset.ready !== '1') label.textContent = 'Проверяем…';
+      } else if (data.status === 'available') {
         label.textContent = 'Качаем обновление…';
       } else if (data.status === 'progress') {
-        btn.hidden = false;
         label.textContent = `Обновление ${data.percent}%`;
       } else if (data.status === 'ready') {
-        btn.hidden = false;
         label.textContent = `Обновить до ${data.version}`;
         btn.dataset.ready = '1';
+        btn.classList.add('is-ready');
         SL.toast(`Готово обновление ${data.version} — нажми «Обновить»`, 'ok', 7000);
+      } else if (data.status === 'none') {
+        if (btn.dataset.ready !== '1') {
+          label.textContent = 'Обновлений нет';
+          setTimeout(() => {
+            if (btn.dataset.ready !== '1') label.textContent = 'Обновления';
+          }, 4000);
+        }
       } else if (data.status === 'error') {
+        if (btn.dataset.ready !== '1') label.textContent = 'Обновления';
         console.warn('update error', data.message);
       }
     },
@@ -2551,6 +2589,27 @@
       return { res: res || null, text: ($('#join-status') || {}).textContent || '' };
     },
 
+    async updateBtnTest() {
+      const btn = document.querySelector('#btn-update');
+      if (!btn) return { error: 'кнопки нет' };
+      const label = document.querySelector('#update-label');
+      const r = btn.getBoundingClientRect();
+      const before = { hidden: btn.hidden, label: label ? label.textContent : '', w: Math.round(r.width) };
+      // Имитируем событие «доступно обновление» и «обновлений нет».
+      SL.App.onUpdateEvent({ status: 'available' });
+      const afterAvailable = { hidden: btn.hidden, label: label ? label.textContent : '' };
+      SL.App.onUpdateEvent({ status: 'none' });
+      const afterNone = { hidden: btn.hidden, label: label ? label.textContent : '' };
+      // Ручная проверка (в dev вернёт status=dev)
+      let manual = null;
+      try {
+        manual = await window.sl.checkUpdates();
+      } catch (err) {
+        manual = { error: String((err && err.message) || err) };
+      }
+      return { before, afterAvailable, afterNone, manual };
+    },
+
     async layoutProbe() {
       const sel = ['.dc-rail', '.dc-channels', '.dc-center', '.dc-members', '.dc-chat', '.room-controls'];
       const out = {};
@@ -2607,6 +2666,21 @@
       out.labelsVisible = Array.from(document.querySelectorAll('#share-room .ctl-btn span')).filter(
         (e) => e.offsetParent !== null,
       ).length;
+      // Кнопка обновления: временно показываем и проверяем, что она целиком в окне.
+      const upd = document.querySelector('#btn-update');
+      if (upd) {
+        const wasHidden = upd.hidden;
+        upd.hidden = false;
+        const r = upd.getBoundingClientRect();
+        out.updateBtn = {
+          visible: r.width > 0 && r.height > 0,
+          inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
+          x: Math.round(r.left),
+          y: Math.round(r.top),
+          w: Math.round(r.width),
+        };
+        upd.hidden = wasHidden;
+      }
       const sub = document.querySelector('#host-sub');
       out.statusVisible = !!(sub && sub.offsetParent !== null);
       return out;

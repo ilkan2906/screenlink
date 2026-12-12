@@ -634,7 +634,7 @@ async function runLayoutCheck() {
       out.results.push({ size: w + '×' + hh, ...r });
     }
     out.ok = out.results.every(
-      (r) => !r.error && r.overlaps && r.overlaps.length === 0 && !r.roomOverflowX && !(r.userbar && r.userbar.clipped) && !(r.controls && r.controls.clipped),
+      (r) => !r.error && r.overlaps && r.overlaps.length === 0 && !r.roomOverflowX && r.updateBtn && r.updateBtn.visible && r.updateBtn.inside && !(r.userbar && r.userbar.clipped) && !(r.controls && r.controls.clipped),
     );
   } catch (err) {
     out.error = String((err && err.message) || err);
@@ -821,6 +821,7 @@ async function runUiShot(win) {
     result.share = await win.webContents.executeJavaScript('SL.test.uiShare()', true);
     await sleep(400);
     result.layout = await win.webContents.executeJavaScript('SL.test.layoutProbe()', true);
+    result.updateBtn = await win.webContents.executeJavaScript('SL.test.updateBtnTest()', true);
     await shot('ui-share');
 
     result.watch = await win.webContents.executeJavaScript('SL.test.uiWatch()', true);
