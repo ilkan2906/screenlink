@@ -288,14 +288,15 @@
         .catch((err) => console.warn('[viewer] hello failed', err && err.message));
     };
     hello();
-    // Повторяем всё реже, чтобы не упираться в лимит сервера сигнализации.
+    // Повторяем всё реже: 1.5 с → 3 с → 6 с → 12 с → 20 с, максимум 6 раз.
+    // Как только пришёл roster, повторы прекращаются (это делает обработчик roster).
     let attempt = 0;
     const schedule = (ms) => {
       helloTimer = setTimeout(() => {
         if (!signal) return;
         attempt += 1;
         hello();
-        if (attempt < 8) schedule(Math.min(20000, 1500 * Math.pow(1.8, attempt)));
+        if (attempt < 5) schedule(Math.min(20000, 3000 * Math.pow(2, attempt - 1)));
       }, ms);
     };
     schedule(1500);
@@ -383,6 +384,8 @@
       if (msg.room && msg.room.name) roomName = String(msg.room.name).slice(0, 40);
       roster = Array.isArray(msg.peers) ? msg.peers : [];
       if (SL.log) SL.log('[viewer] roster', roster.length, 'sharing', !!msg.sharing, 'hostId', hostId);
+      // Связь есть — бесконечные hello больше не нужны.
+      stopHello();
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
@@ -695,6 +698,8 @@
           onMessage: onSignal,
           onStatus: (state) => {
             if (state === 'error' && SL.App && SL.App.onSignalError) SL.App.onSignalError();
+            // Переподключились к серверу — заново представляемся, иначе хост про нас не узнает.
+            if (state === 'reconnect' && code) startHello();
           },
         });
         selfId = signal.selfId;

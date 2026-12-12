@@ -1129,6 +1129,11 @@ async function runE2EInner() {
     return;
   }
 
+  // Сколько видеодорожек реально отдаёт хост — от этого зависит число плиток.
+  const videoSources = (out.hostStart && Array.isArray(out.hostStart.sources)
+    ? out.hostStart.sources.filter((s) => s && s.kind === 'video').length
+    : 1) || 1;
+
   out.ok = !!(
     out.hostStats &&
     out.hostStats.viewers === 2 &&
@@ -1144,7 +1149,7 @@ async function runE2EInner() {
     out.viewer1UiBefore.videoWidth > 0 &&
     out.viewer1UiBefore &&
     out.viewer1UiBefore.player &&
-    out.viewer1UiBefore.player.videos.length >= 3 &&
+    out.viewer1UiBefore.player.videos.length === videoSources &&
     out.viewer2Ui &&
     out.viewer2Ui.playerVisible &&
     out.afterSwitch &&
@@ -1163,7 +1168,7 @@ async function runE2EInner() {
     out.gridUi &&
     out.gridUi.player &&
     out.gridUi.player.mode === 'grid' &&
-    out.gridUi.player.tiles >= 2 &&
+    out.gridUi.player.tiles === videoSources &&
     out.recordings &&
     out.recordings.length >= 1 &&
     out.recordings[0].size > 1000

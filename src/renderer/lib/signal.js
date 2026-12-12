@@ -208,13 +208,24 @@
         if (conn.polling) return;
         conn.polling = true;
         status('poll');
+        let fails = 0;
         while (!state.closed && conn.polling) {
           try {
             await pollOnce(server);
+            fails = 0;
           } catch (err) {
-            if (SL.debug) SL.log('[sig] poll failed', server, String((err && err.message) || err));
+            fails += 1;
+            const msg = String((err && err.message) || err);
+            // 429 — лимит запросов: резко снижаем частоту, иначе станет только хуже.
+            const limited = /429/.test(msg);
+            const wait = limited
+              ? Math.min(30000, 4000 * Math.pow(2, Math.min(fails - 1, 3)))
+              : Math.min(15000, 2000 * fails);
+            if (SL.debug) SL.log('[sig] poll failed', server, msg, 'retry in', wait);
+            await sleep(wait);
+            continue;
           }
-          await sleep(1500);
+          await sleep(fails ? 4000 : 1500);
         }
       }
 
