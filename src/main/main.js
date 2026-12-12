@@ -835,6 +835,7 @@ async function runE2EVoice() {
     out.noise = await js(v1, 'SL.Voice.stats().noise');
     out.chatSent = await js(hostWin, 'SL.test.sendChatTest("проверка чата")');
     out.ownChat = await js(hostWin, 'SL.test.chatLog()');
+    out.chatPersist = await js(hostWin, 'SL.test.chatPersistTest()');
     out.micGain = await js(v1, 'SL.test.setMicGainTest(1.5)');
     await sleep(2500);
     out.chatV1 = await js(v1, 'SL.test.chatLog()');
@@ -906,6 +907,9 @@ async function runE2EVoice() {
       out.noise && out.noise.active === true && out.noise.level === 'medium' &&
       out.chatV1 && out.chatV1.some((line) => line.includes('проверка чата')) &&
       out.ownChat && out.ownChat.some((line) => line.includes('проверка чата')) &&
+      out.chatPersist && out.chatPersist.before >= 1 && out.chatPersist.total > out.chatPersist.before &&
+      out.chatPersist.stored === true &&
+      out.chatPersist.restored.some((t) => t.includes('проверка сохранения')) &&
       out.micGain && out.micGain.gain === 1.5 &&
       out.statesAfter && out.statesAfter.some((p) => p.deaf === true) &&
       out.reactionV1 > 0 &&

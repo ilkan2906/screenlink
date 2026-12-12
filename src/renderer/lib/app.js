@@ -7,6 +7,38 @@
   let recTimer = null;
   let controlState = 'none';
   let chatLog = [];
+  let chatRoom = '';
+
+  // Чат живёт в localStorage по коду комнаты: не стирается при выходе/возврате.
+  const CHAT_KEY = 'screenlink.chat.v1';
+  const CHAT_MAX = 200;
+  let chatStores = {};
+  const loadChatStores = () => {
+    try {
+      chatStores = JSON.parse(localStorage.getItem(CHAT_KEY) || '{}') || {};
+    } catch {
+      chatStores = {};
+    }
+  };
+  const saveChatStores = () => {
+    try {
+      localStorage.setItem(CHAT_KEY, JSON.stringify(chatStores));
+      return true;
+    } catch {
+      // Переполнение: сохраняем без картинок.
+      try {
+        const slim = {};
+        for (const [code, list] of Object.entries(chatStores)) {
+          slim[code] = list.map((m) => (m.image ? { ...m, image: '', text: m.text || '[скриншот]' } : m));
+        }
+        localStorage.setItem(CHAT_KEY, JSON.stringify(slim));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  };
+  loadChatStores();
   let knownPeers = new Map(); // vid -> nick, для уведомлений о входе/выходе
   let pttHeld = false;
   let reactionsSeen = 0;
@@ -352,7 +384,6 @@
       if (SL.Host.code) SL.Host.stop();
       if (SL.Viewer.active) SL.Viewer.leave();
       SL.Player.clear();
-      chatLog = [];
       knownPeers = new Map();
       this.renderChat();
       const voice = $('#voice-room');
@@ -416,6 +447,7 @@
       if (codeEl) codeEl.textContent = this.currentCode() ? SL.formatCode(this.currentCode()) : '····-····';
       this.renderRail();
       this.syncChannelState();
+      this.loadRoomChat();
     },
 
     /** Активность голосового канала в списке каналов. */
@@ -493,9 +525,7 @@
 
     onShot(msg) {
       if (!msg || !msg.data) return;
-      chatLog.push({ nick: msg.nick || 'Гость', image: msg.data, at: Date.now() });
-      if (chatLog.length > 100) chatLog.shift();
-      this.renderChat();
+      this.pushChat({ nick: msg.nick || 'Гость', image: msg.data, at: Date.now() });
     },
 
     broadcastMyState() {
@@ -567,6 +597,45 @@
       chatLog.push({ nick, text: String(msg.text || '').slice(0, 400), at: Date.now() });
       if (chatLog.length > 100) chatLog.shift();
       this.renderChat();
+    },
+
+    /** Добавить сообщение и сохранить историю этой комнаты. */
+    pushChat(entry) {
+      const code = this.currentCode() || 'lobby';
+      if (chatRoom && chatRoom !== code) {
+        chatRoom = code;
+        chatLog = chatStores[code] || [];
+      }
+      chatLog.push(entry);
+      while (chatLog.length > CHAT_MAX) chatLog.shift();
+      chatRoom = code;
+      chatStores[code] = chatLog;
+      // Держим не больше 20 комнат истории.
+      const codes = Object.keys(chatStores);
+      if (codes.length > 20) {
+        for (const old of codes.slice(0, codes.length - 20)) delete chatStores[old];
+      }
+      saveChatStores();
+      this.renderChat();
+    },
+
+    /** Подхватить историю чата при входе в комнату. */
+    loadRoomChat() {
+      const code = this.currentCode() || 'lobby';
+      if (code === chatRoom) return;
+      chatRoom = code;
+      chatLog = chatStores[code] || [];
+      this.renderChat();
+    },
+
+    /** Очистить историю текущей комнаты (по кнопке). */
+    clearRoomChat() {
+      const code = this.currentCode() || 'lobby';
+      chatStores[code] = [];
+      if (chatRoom === code) chatLog = [];
+      saveChatStores();
+      this.renderChat();
+      SL.toast('Чат этой комнаты очищен', 'info', 2600);
     },
 
     renderChat() {
@@ -1596,6 +1665,7 @@
       this.on('#chan-voice', 'click', () => this.toggleMic());
       this.on('#chan-invite', 'click', () => { const b = $('#btn-invite'); if (b) b.click(); });
       this.on('#chan-diag', 'click', () => this.showVoiceDiag());
+      this.on('#chan-clear', 'click', () => this.clearRoomChat());
       this.on('#btn-user-settings', 'click', () => this.openSettings());
       this.on('#btn-rail-home', 'click', () => { this.leaveRoom(); this.go('home'); });
       this.on('#btn-rail-add', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
@@ -1604,6 +1674,7 @@
       this.on('#chan-voice-watch', 'click', () => this.toggleMic());
       this.on('#chan-invite-watch', 'click', () => { const b = $('#btn-invite-watch'); if (b) b.click(); });
       this.on('#chan-diag-watch', 'click', () => this.showVoiceDiag(true));
+      this.on('#chan-clear-watch', 'click', () => this.clearRoomChat());
       this.on('#btn-user-settings-watch', 'click', () => this.openSettings());
       this.on('#btn-rail-home-watch', 'click', () => { this.leaveRoom(); this.go('home'); });
       this.on('#btn-rail-add-watch', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
@@ -2198,6 +2269,26 @@
       return chatLog.length;
     },
 
+    /** Проверка: чат не стирается при выходе и возврате в комнату (без реального выхода). */
+    async chatPersistTest() {
+      const code = SL.App.currentCode();
+      const before = chatLog.length;
+      SL.App.pushChat({ nick: 'Тест', text: 'проверка сохранения', at: Date.now() });
+      const saved = (chatStores[code] || []).map((m) => m.text).filter(Boolean);
+      // Имитируем выход и повторный вход: чистим вид и подхватываем историю.
+      chatRoom = '';
+      chatLog = [];
+      SL.App.loadRoomChat();
+      const restored = chatLog.map((m) => m.text).filter(Boolean);
+      return {
+        code,
+        before,
+        total: chatLog.length,
+        restored: restored.slice(-3),
+        stored: saved.some((t) => t.includes('проверка сохранения')),
+      };
+    },
+
     async chatLog() {
       return chatLog.slice(-5).map((c) => c.nick + ': ' + c.text);
     },
@@ -2485,6 +2576,11 @@
       }
       out.overlaps = overlaps;
       out.window = { w: innerWidth, h: innerHeight };
+      out.labelsVisible = Array.from(document.querySelectorAll('#share-room .ctl-btn span')).filter(
+        (e) => e.offsetParent !== null,
+      ).length;
+      const sub = document.querySelector('#host-sub');
+      out.statusVisible = !!(sub && sub.offsetParent !== null);
       return out;
     },
 

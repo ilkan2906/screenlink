@@ -2328,3 +2328,10 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
   .room.dc { grid-template-columns: 0 196px minmax(0, 1fr); }
   .room.dc .dc-rail { display: none; }
 }
+
+/* Компактные подписи: только иконки (как в Discord), без текста под кнопками */
+.room.dc .ctl-btn span { display: none; }
+.room.dc .ctl-btn { min-width: 46px; padding: 10px 12px; }
+.room.dc .ctl-btn .ic { width: 20px; height: 20px; }
+.room.dc .room-userbar-name small { display: none; }
+.room.dc .room-userbar-name > span { font-size: 13px; }
