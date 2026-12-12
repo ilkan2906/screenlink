@@ -2222,3 +2222,109 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
 .p-voice { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px; }
 .p-voice--bad { background: #ff6b7a; box-shadow: 0 0 0 3px rgba(255,107,122,.16); }
 .p-voice--ok { background: #4ade80; }
+
+/* ─────────── Discord-подобная комната: рейл / каналы / эфир / участники ─────────── */
+
+.room.dc {
+  grid-template-columns: 72px 240px minmax(0, 1fr) 264px;
+}
+
+.dc-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  background: #0a0c11;
+  border-right: 1px solid rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.rail-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 16px;
+  background: #1a1d24;
+  color: #c9cbd4;
+  cursor: pointer;
+  transition: border-radius 0.15s, background 0.15s, color 0.15s;
+}
+.rail-btn .ic { width: 20px; height: 20px; }
+.rail-btn:hover { border-radius: 50%; background: #5865f2; color: #fff; }
+.rail-btn.is-active { border-radius: 50%; background: #5865f2; color: #fff; }
+.rail-btn--home { color: #8fd9b6; }
+.rail-btn--add { color: #4ade80; font-size: 20px; }
+.rail-sep { flex: none; width: 32px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, 0.09); }
+
+.rail-list { display: flex; flex-direction: column; gap: 8px; overflow: auto; overflow-x: hidden; }
+.rail-list::-webkit-scrollbar { width: 0; }
+.rail-badge { font-weight: 700; font-size: 13px; letter-spacing: 0.4px; }
+
+.dc-channels { background: #12151b; }
+.dc-channels-scroll { flex: 1; overflow: auto; padding: 6px 8px; }
+
+.chan {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #a9adba;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.chan:hover { background: rgba(255, 255, 255, 0.05); color: #e6e8ef; }
+.chan.is-active { background: rgba(255, 255, 255, 0.08); color: #fff; font-weight: 600; }
+.chan-ico { width: 16px; height: 16px; opacity: 0.85; flex: none; }
+.chan-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.dc-members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+  background: #12151b;
+  border-left: 1px solid rgba(0, 0, 0, 0.35);
+}
+.dc-members-head {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 4px 2px 2px;
+}
+
+.dc-center { display: flex; flex-direction: column; min-height: 0; }
+
+.dc-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 132px;
+  max-height: 32vh;
+  padding: 8px 12px 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.12);
+}
+.dc-chat .chat { flex: 1; max-height: none; overflow: auto; }
+
+/* На узком окне сначала убираем участников, потом каналы */
+@media (max-width: 1024px) {
+  .room.dc { grid-template-columns: 64px 208px minmax(0, 1fr); }
+  .room.dc .dc-members { display: none; }
+}
+@media (max-width: 820px) {
+  .room.dc { grid-template-columns: 0 196px minmax(0, 1fr); }
+  .room.dc .dc-rail { display: none; }
+}

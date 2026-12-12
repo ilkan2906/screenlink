@@ -195,8 +195,19 @@
 
       <!-- идёт демонстрация -->
       <section class="screen" data-screen="share">
-        <div class="room" id="share-room">
-          <aside class="room-side">
+        <div class="room dc" id="share-room">
+          <aside class="dc-rail" id="dc-rail">
+            <button class="rail-btn rail-btn--home" id="btn-rail-home" title="На главную">
+              <svg class="ic"><use href="#i-monitor" /></svg>
+            </button>
+            <div class="rail-sep"></div>
+            <div class="rail-list" id="rail-list"></div>
+            <button class="rail-btn rail-btn--add" id="btn-rail-add" title="Новая комната">
+              <svg class="ic"><use href="#i-plus" /></svg>
+            </button>
+          </aside>
+
+          <aside class="room-side dc-channels">
             <div class="room-head">
               <svg class="ic"><use href="#i-monitor" /></svg>
               <span>Комната</span>
@@ -220,39 +231,23 @@
               <button class="btn btn--tiny" id="btn-open-room">Открыть для всех</button>
             </div>
 
-            <div class="room-side-scroll">
-              <div class="room-section-label">Участники <span class="pill" id="viewer-count">0</span></div>
-              <ul class="participants" id="participants">
-                <li class="empty">В комнате только ты</li>
-              </ul>
-              <div class="sig-status" id="sig-status" hidden></div>
-              <button class="link-btn" id="btn-voice-diag">Диагностика голоса</button>
-              <pre class="voice-diag" id="voice-diag" hidden></pre>
-
-              <div class="room-section-label">Подключения</div>
-              <ul class="viewers" id="viewer-list">
-                <li class="empty">Пока никого — отправь код другу</li>
-              </ul>
-
-              <div class="room-section-label">Источники <span class="pill" id="source-count">0</span></div>
-              <ul class="sources-list" id="source-list"></ul>
-
-              <div class="meters">
-                <div class="meter-row">
-                  <span class="meter-label">звук</span>
-                  <div class="meter"><div class="meter-fill" id="audio-meter"></div></div>
-                  <span class="pill" id="audio-state">выкл</span>
-                </div>
-              </div>
-
-              <div class="row-actions" style="margin-top:12px">
-                <button class="btn btn--ghost" id="btn-switch-source">
-                  <svg class="ic"><use href="#i-swap" /></svg>Сменить
-                </button>
-                <button class="btn btn--ghost" id="btn-record">
-                  <svg class="ic"><use href="#i-rec" /></svg><span id="record-label">Запись</span>
-                </button>
-              </div>
+            <div class="room-side-scroll dc-channels-scroll">
+              <div class="room-section-label">Текстовые каналы</div>
+              <button class="chan is-active" id="chan-chat">
+                <span class="chan-ico">#</span><span class="chan-name">чат</span>
+              </button>
+              <div class="room-section-label">Голосовые каналы</div>
+              <button class="chan" id="chan-voice">
+                <svg class="ic chan-ico"><use href="#i-volume" /></svg>
+                <span class="chan-name" id="chan-voice-name">Голосовая комната</span>
+              </button>
+              <div class="room-section-label">Быстрые действия</div>
+              <button class="chan" id="chan-invite">
+                <svg class="ic chan-ico"><use href="#i-link" /></svg><span class="chan-name">Пригласить друга</span>
+              </button>
+              <button class="chan" id="chan-diag">
+                <svg class="ic chan-ico"><use href="#i-gear" /></svg><span class="chan-name">Диагностика голоса</span>
+              </button>
             </div>
 
             <div class="room-userbar">
@@ -267,22 +262,22 @@
               <button class="icon-btn" id="btn-master-mute" title="Выключить звук">
                 <svg class="ic"><use href="#i-mute" /></svg>
               </button>
+              <button class="icon-btn" id="btn-user-settings" title="Настройки">
+                <svg class="ic"><use href="#i-gear" /></svg>
+              </button>
               <button class="icon-btn" id="btn-stop-share" title="Выйти">
                 <svg class="ic"><use href="#i-x" /></svg>
               </button>
             </div>
           </aside>
 
-          <div class="room-main">
+          <div class="room-main dc-center">
             <div class="room-main-head">
               <span class="room-title" id="room-title">Комната</span>
               <span class="room-timer" id="room-timer">0:00</span>
               <span class="ov-spacer"></span>
               <button class="icon-btn" id="btn-invite" title="Пригласить друга">
                 <svg class="ic"><use href="#i-link" /></svg>
-              </button>
-              <button class="icon-btn" id="ctl-chat" title="Чат">
-                <svg class="ic"><use href="#i-users" /></svg>
               </button>
             </div>
 
@@ -301,6 +296,19 @@
                 <span class="badge" id="host-source-name">—</span>
               </div>
             </div>
+
+            <div class="dc-chat">
+              <div class="room-chat-head"># чат</div>
+              <ul class="chat" id="chat-list"><li class="empty">Сообщений пока нет</li></ul>
+              <div class="chat-row">
+                <input class="input" id="chat-input" placeholder="Написать в #чат…" maxlength="400" />
+                <button class="icon-btn" id="chat-shot" title="Скриншот в чат">
+                  <svg class="ic"><use href="#i-camera" /></svg>
+                </button>
+                <button class="btn btn--tiny btn--discord" id="chat-send">Отпр.</button>
+              </div>
+            </div>
+
             <div class="room-controls" id="host-controls">
               <button class="ctl-btn ctl-btn--share" id="ctl-screen" title="Показать экран">
                 <svg class="ic"><use href="#i-monitor" /></svg>
@@ -324,7 +332,7 @@
               </button>
             </div>
 
-<div class="reactions-bar" id="reactions-share">
+            <div class="reactions-bar" id="reactions-share">
               <button class="reaction-btn" data-emoji="👍">👍</button>
               <button class="reaction-btn" data-emoji="😂">😂</button>
               <button class="reaction-btn" data-emoji="❤️">❤️</button>
@@ -333,15 +341,37 @@
             </div>
           </div>
 
-          <aside class="room-chat">
-            <div class="room-chat-head">Чат комнаты</div>
-            <ul class="chat" id="chat-list"><li class="empty">Сообщений пока нет</li></ul>
-            <div class="chat-row">
-              <input class="input" id="chat-input" placeholder="Сообщение…" maxlength="400" />
-              <button class="icon-btn" id="chat-shot" title="Скриншот в чат">
-                <svg class="ic"><use href="#i-camera" /></svg>
+          <aside class="dc-members">
+            <div class="dc-members-head">Участники <span class="pill" id="viewer-count">0</span></div>
+            <ul class="participants" id="participants">
+              <li class="empty">В комнате только ты</li>
+            </ul>
+            <div class="sig-status" id="sig-status" hidden></div>
+            <pre class="voice-diag" id="voice-diag" hidden></pre>
+
+            <div class="room-section-label">Подключения</div>
+            <ul class="viewers" id="viewer-list">
+              <li class="empty">Пока никого — отправь код другу</li>
+            </ul>
+
+            <div class="room-section-label">Источники <span class="pill" id="source-count">0</span></div>
+            <ul class="sources-list" id="source-list"></ul>
+
+            <div class="meters">
+              <div class="meter-row">
+                <span class="meter-label">звук</span>
+                <div class="meter"><div class="meter-fill" id="audio-meter"></div></div>
+                <span class="pill" id="audio-state">выкл</span>
+              </div>
+            </div>
+
+            <div class="row-actions" style="margin-top:12px">
+              <button class="btn btn--ghost" id="btn-switch-source">
+                <svg class="ic"><use href="#i-swap" /></svg>Сменить
               </button>
-              <button class="btn btn--tiny btn--discord" id="chat-send">Отпр.</button>
+              <button class="btn btn--ghost" id="btn-record">
+                <svg class="ic"><use href="#i-rec" /></svg><span id="record-label">Запись</span>
+              </button>
             </div>
           </aside>
         </div>
@@ -364,8 +394,19 @@
           <button class="link-btn" id="btn-back-home">← на главный экран</button>
         </div>
 
-        <div class="room" id="watch-room" hidden>
-          <aside class="room-side">
+        <div class="room dc" id="watch-room" hidden>
+          <aside class="dc-rail" id="dc-rail-watch">
+            <button class="rail-btn rail-btn--home" id="btn-rail-home-watch" title="На главную">
+              <svg class="ic"><use href="#i-eye" /></svg>
+            </button>
+            <div class="rail-sep"></div>
+            <div class="rail-list" id="rail-list-watch"></div>
+            <button class="rail-btn rail-btn--add" id="btn-rail-add-watch" title="Новая комната">
+              <svg class="ic"><use href="#i-plus" /></svg>
+            </button>
+          </aside>
+
+          <aside class="room-side dc-channels">
             <div class="room-head">
               <svg class="ic"><use href="#i-eye" /></svg>
               <span>Комната</span>
@@ -381,13 +422,23 @@
               </button>
             </div>
 
-            <div class="room-side-scroll">
-              <div class="room-section-label">Участники</div>
-              <div class="participants-grid" id="voice-participants"></div>
-              <p class="panel-note" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
-              <div class="sig-status" id="sig-status-viewer" hidden></div>
-              <button class="link-btn" id="btn-voice-diag-viewer">Диагностика голоса</button>
-              <pre class="voice-diag" id="voice-diag-viewer" hidden></pre>
+            <div class="room-side-scroll dc-channels-scroll">
+              <div class="room-section-label">Текстовые каналы</div>
+              <button class="chan is-active" id="chan-chat-watch">
+                <span class="chan-ico">#</span><span class="chan-name">чат</span>
+              </button>
+              <div class="room-section-label">Голосовые каналы</div>
+              <button class="chan" id="chan-voice-watch">
+                <svg class="ic chan-ico"><use href="#i-volume" /></svg>
+                <span class="chan-name">Голосовая комната</span>
+              </button>
+              <div class="room-section-label">Быстрые действия</div>
+              <button class="chan" id="chan-invite-watch">
+                <svg class="ic chan-ico"><use href="#i-link" /></svg><span class="chan-name">Пригласить друга</span>
+              </button>
+              <button class="chan" id="chan-diag-watch">
+                <svg class="ic chan-ico"><use href="#i-gear" /></svg><span class="chan-name">Диагностика голоса</span>
+              </button>
             </div>
 
             <div class="room-userbar">
@@ -402,22 +453,22 @@
               <button class="icon-btn" id="btn-voice-master" title="Выключить звук">
                 <svg class="ic"><use href="#i-mute" /></svg>
               </button>
+              <button class="icon-btn" id="btn-user-settings-watch" title="Настройки">
+                <svg class="ic"><use href="#i-gear" /></svg>
+              </button>
               <button class="icon-btn" id="btn-voice-leave" title="Выйти">
                 <svg class="ic"><use href="#i-x" /></svg>
               </button>
             </div>
           </aside>
 
-          <div class="room-main">
+          <div class="room-main dc-center">
             <div class="room-main-head">
               <span class="room-title" id="watch-title">Комната</span>
               <span class="room-timer" id="watch-timer">0:00</span>
               <span class="ov-spacer"></span>
               <button class="icon-btn" id="btn-invite-watch" title="Пригласить друга">
                 <svg class="ic"><use href="#i-link" /></svg>
-              </button>
-              <button class="icon-btn" id="ctl-chat-watch" title="Чат">
-                <svg class="ic"><use href="#i-users" /></svg>
               </button>
             </div>
 
@@ -478,6 +529,18 @@
               </div>
             </div>
 
+            <div class="dc-chat">
+              <div class="room-chat-head"># чат</div>
+              <ul class="chat" id="chat-list-watch"><li class="empty">Сообщений пока нет</li></ul>
+              <div class="chat-row">
+                <input class="input" id="chat-input-watch" placeholder="Написать в #чат…" maxlength="400" />
+                <button class="icon-btn" id="chat-shot-watch" title="Скриншот в чат">
+                  <svg class="ic"><use href="#i-camera" /></svg>
+                </button>
+                <button class="btn btn--tiny btn--discord" id="chat-send-watch">Отпр.</button>
+              </div>
+            </div>
+
             <div class="room-controls" id="watch-controls">
               <button class="ctl-btn" id="ctl-mic-watch" title="Микрофон">
                 <svg class="ic"><use href="#i-mic" /></svg>
@@ -496,7 +559,7 @@
                 <span>Выйти</span>
               </button>
             </div>
-<div class="reactions-bar" id="reactions-watch">
+            <div class="reactions-bar" id="reactions-watch">
               <button class="reaction-btn" data-emoji="👍">👍</button>
               <button class="reaction-btn" data-emoji="😂">😂</button>
               <button class="reaction-btn" data-emoji="❤️">❤️</button>
@@ -505,16 +568,12 @@
             </div>
           </div>
 
-          <aside class="room-chat">
-            <div class="room-chat-head">Чат комнаты</div>
-            <ul class="chat" id="chat-list-watch"><li class="empty">Сообщений пока нет</li></ul>
-            <div class="chat-row">
-              <input class="input" id="chat-input-watch" placeholder="Сообщение…" maxlength="400" />
-              <button class="icon-btn" id="chat-shot-watch" title="Скриншот в чат">
-                <svg class="ic"><use href="#i-camera" /></svg>
-              </button>
-              <button class="btn btn--tiny btn--discord" id="chat-send-watch">Отпр.</button>
-            </div>
+          <aside class="dc-members">
+            <div class="dc-members-head">Участники</div>
+            <div class="participants-grid" id="voice-participants"></div>
+            <p class="panel-note" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
+            <div class="sig-status" id="sig-status-viewer" hidden></div>
+            <pre class="voice-diag" id="voice-diag-viewer" hidden></pre>
           </aside>
         </div>
       </section>

@@ -414,6 +414,20 @@
       }
       const codeEl = $('#voice-code');
       if (codeEl) codeEl.textContent = this.currentCode() ? SL.formatCode(this.currentCode()) : '····-····';
+      this.renderRail();
+      this.syncChannelState();
+    },
+
+    /** Активность голосового канала в списке каналов. */
+    syncChannelState() {
+      const micOn = !!(SL.Voice && SL.Voice.micOn && !SL.Voice.muted);
+      for (const id of ['#chan-voice', '#chan-voice-watch']) {
+        const el = $(id);
+        if (!el) continue;
+        el.classList.toggle('is-active', micOn);
+        const name = el.querySelector('.chan-name');
+        if (name) name.textContent = micOn ? 'Голосовая комната · в эфире' : 'Голосовая комната';
+      }
     },
 
     /** «Выключить звук»: не слышу никого и меня не слышно. */
@@ -1462,6 +1476,41 @@
       }
     },
 
+    /** Рейл комнат слева — как список серверов в Discord. */
+    renderRail() {
+      const rooms = (SL.settings.myRooms || []).slice(0, 8);
+      const current = SL.Host.code || SL.Viewer.code || '';
+      for (const id of ['#rail-list', '#rail-list-watch']) {
+        const box = $(id);
+        if (!box) continue;
+        box.textContent = '';
+        for (const room of rooms) {
+          const btn = document.createElement('button');
+          btn.className = 'rail-btn' + (room.code === current ? ' is-active' : '');
+          btn.title = (room.name || 'Комната') + ' · ' + SL.formatCode(room.code);
+          btn.innerHTML = '<span class="rail-badge">' + SL.initials(room.name || room.code) + '</span>';
+          btn.onclick = () => this.openRailRoom(room);
+          box.appendChild(btn);
+        }
+      }
+    },
+
+    /** Переход в комнату из рейла. */
+    async openRailRoom(room) {
+      if (!room || !room.code) return;
+      const wasHost = !!(SL.Host.sharing || SL.Host.voiceOnly);
+      this.leaveRoom();
+      await new Promise((r) => setTimeout(r, 400));
+      if (wasHost) {
+        await this.startNamedRoom(room);
+        return;
+      }
+      await this.go('watch');
+      const input = $('#join-code');
+      if (input) input.value = SL.formatCode(room.code);
+      await this.joinFromUi();
+    },
+
     async checkRoom() {
       const code = SL.normalizeCode($('#join-code').value);
       if (code.length !== 8) {
@@ -1543,6 +1592,21 @@
       this.on('#btn-join', 'click', () => this.joinFromUi());
       this.on('#btn-check-room', 'click', () => this.checkRoom());
       this.on('#btn-voice-diag', 'click', () => this.showVoiceDiag());
+      this.on('#chan-chat', 'click', () => { const i = $('#chat-input'); if (i) i.focus(); });
+      this.on('#chan-voice', 'click', () => this.toggleMic());
+      this.on('#chan-invite', 'click', () => { const b = $('#btn-invite'); if (b) b.click(); });
+      this.on('#chan-diag', 'click', () => this.showVoiceDiag());
+      this.on('#btn-user-settings', 'click', () => this.openSettings());
+      this.on('#btn-rail-home', 'click', () => { this.leaveRoom(); this.go('home'); });
+      this.on('#btn-rail-add', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
+
+      this.on('#chan-chat-watch', 'click', () => { const i = $('#chat-input-watch'); if (i) i.focus(); });
+      this.on('#chan-voice-watch', 'click', () => this.toggleMic());
+      this.on('#chan-invite-watch', 'click', () => { const b = $('#btn-invite-watch'); if (b) b.click(); });
+      this.on('#chan-diag-watch', 'click', () => this.showVoiceDiag(true));
+      this.on('#btn-user-settings-watch', 'click', () => this.openSettings());
+      this.on('#btn-rail-home-watch', 'click', () => { this.leaveRoom(); this.go('home'); });
+      this.on('#btn-rail-add-watch', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
       this.on('#btn-voice-diag-viewer', 'click', () => this.showVoiceDiag(true));
       this.on('#btn-turn-check', 'click', () => this.checkTurn());
       this.on('#set-turn-provider', 'change', () => this.renderTurnUi());
@@ -2390,6 +2454,38 @@
       if (input) input.value = SL.formatCode(code);
       const res = await SL.App.checkRoom();
       return { res: res || null, text: ($('#join-status') || {}).textContent || '' };
+    },
+
+    async layoutProbe() {
+      const sel = ['.dc-rail', '.dc-channels', '.dc-center', '.dc-members', '.dc-chat', '.room-controls'];
+      const out = {};
+      for (const s of sel) {
+        const el = document.querySelector('#share-room ' + s);
+        if (!el) {
+          out[s] = null;
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        out[s] = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+      }
+      // пересечения колонок
+      const cols = ['.dc-rail', '.dc-channels', '.dc-center', '.dc-members']
+        .map((s) => [s, document.querySelector('#share-room ' + s)])
+        .filter(([, el]) => el)
+        .map(([s, el]) => [s, el.getBoundingClientRect()]);
+      const overlaps = [];
+      for (let i = 0; i < cols.length; i++) {
+        for (let j = i + 1; j < cols.length; j++) {
+          const [n1, r1] = cols[i];
+          const [n2, r2] = cols[j];
+          const ox = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left);
+          const oy = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top);
+          if (ox > 2 && oy > 2) overlaps.push(n1 + ' ↔ ' + n2 + ' (' + Math.round(ox) + '×' + Math.round(oy) + ')');
+        }
+      }
+      out.overlaps = overlaps;
+      out.window = { w: innerWidth, h: innerHeight };
+      return out;
     },
 
     async signalTest() {

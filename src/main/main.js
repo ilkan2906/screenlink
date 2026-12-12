@@ -778,6 +778,8 @@ async function runUiShot(win) {
     await shot('ui-camera');
 
     result.share = await win.webContents.executeJavaScript('SL.test.uiShare()', true);
+    await sleep(400);
+    result.layout = await win.webContents.executeJavaScript('SL.test.layoutProbe()', true);
     await shot('ui-share');
 
     result.watch = await win.webContents.executeJavaScript('SL.test.uiWatch()', true);
