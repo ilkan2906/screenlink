@@ -119,6 +119,7 @@
       await SL.ensureProfile();
       window.sl && SL.Viewer.setControlHooks && null;
       this.applyAudioDevices();
+      if (SL.Noise && SL.settings.micGain) SL.Noise.setGain(SL.settings.micGain);
       this.renderProfile();
       this.renderMyRooms();
       this.renderRecentRooms();
@@ -426,6 +427,7 @@
         btn.classList.toggle('is-mic-muted', next);
       }
       SL.toast(next ? 'Звук выключен: ты никого не слышишь и тебя не слышно' : 'Звук включён', 'info', 3000);
+      this.broadcastMyState();
     },
 
     async createVoiceRoom() {
@@ -480,6 +482,16 @@
       this.renderChat();
     },
 
+    broadcastMyState() {
+      const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
+      try {
+        if (isOwner) SL.Host.broadcastState();
+        else if (SL.Viewer.active) SL.Viewer.broadcastState();
+      } catch {
+        /* ignore */
+      }
+    },
+
     async sendChat(text, which) {
       const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
       const clean = String(text || '').trim();
@@ -494,6 +506,8 @@
         SL.toast('Сообщение не отправлено: ' + ((err && err.message) || err), 'err', 5000);
         return;
       }
+      // Показываем своё сообщение сразу, не дожидаясь возврата с сервера.
+      this.onChat({ from: this.localId(), nick: SL.displayName(), text: clean, local: true });
       const input = which === 'watch' ? $('#chat-input-watch') : $('#chat-input');
       if (input) input.value = '';
     },
@@ -527,6 +541,10 @@
     },
 
     onChat(msg) {
+      if (msg.local) {
+        // уже добавлено локально
+      }
+      if (msg.from === this.localId() && !msg.local) return;
       const roster = (SL.Host.code ? SL.Host.participants : SL.Viewer.participants) || [];
       const person = roster.find((p) => p.vid === msg.from);
       const nick = (person && person.nick) || msg.nick || 'Гость';
@@ -833,6 +851,28 @@
           name.className = 'participant-name';
           name.textContent = person.nick + (person.host ? ' · хост' : '') + (isMe ? ' (ты)' : '');
 
+          const badges = document.createElement('span');
+          badges.className = 'p-badges';
+          const micState = isMe
+            ? (SL.Voice && SL.Voice.micOn ? (SL.Voice.muted ? 'muted' : 'on') : 'off')
+            : person.mic;
+          const deafState = isMe ? !!(SL.Voice && SL.Voice.masterMuted) : !!person.deaf;
+          if (micState === 'off' || micState === 'muted') {
+            const b = document.createElement('span');
+            b.className = 'p-badge';
+            b.title = micState === 'muted' ? 'Микрофон выключен' : 'Микрофон не включён';
+            b.innerHTML = '<svg class="ic"><use href="#i-mic-off"/></svg>';
+            badges.appendChild(b);
+          }
+          if (deafState) {
+            const b = document.createElement('span');
+            b.className = 'p-badge p-badge--deaf';
+            b.title = 'Не слышит других (выключил звук)';
+            b.innerHTML = '<svg class="ic"><use href="#i-headphones-off"/></svg>';
+            badges.appendChild(b);
+          }
+          right.prepend(badges);
+
           const right = document.createElement('span');
           right.style.display = 'flex';
           right.style.alignItems = 'center';
@@ -908,7 +948,16 @@
         playerBtn.classList.toggle('is-mic-muted', !micOn || muted);
       }
       const sub = isOwner ? $('#host-sub') : $('#watch-sub');
-      if (sub) sub.textContent = !micOn ? 'микрофон выключен' : muted ? 'микрофон выключен' : 'микрофон включён';
+      if (sub) {
+        const deaf = !!(SL.Voice && SL.Voice.masterMuted);
+        sub.textContent = !micOn
+          ? 'микрофон выключен — нажми иконку'
+          : muted
+            ? 'микрофон выключен'
+            : deaf
+              ? 'не слышу других'
+              : 'микрофон включён';
+      }
       for (const id of ['#ctl-mic', '#ctl-mic-watch']) {
         const btn = $(id);
         if (!btn) continue;
@@ -930,6 +979,7 @@
         const lvl = (SL.Noise && SL.Noise.LEVELS[SL.Noise.level] && SL.Noise.LEVELS[SL.Noise.level].label) || 'выкл';
         SL.toast('Микрофон включён · шумоизоляция: ' + lvl, 'info', 2600);
       }
+      this.broadcastMyState();
       this.renderParticipants();
     },
 
@@ -945,6 +995,7 @@
       if (room) room.hidden = false;
       const wtitle = $('#watch-title');
       if (wtitle && SL.Viewer.roomName) wtitle.textContent = SL.Viewer.roomName;
+      this.broadcastMyState();
       const hasVideo = SL.Player.videoCount > 0;
       const voice = $('#voice-room');
       if (voice) voice.hidden = hasVideo;
@@ -1629,6 +1680,7 @@
           shareAudio: $('#set-audio').checked,
           noiseLevel: $('#set-noise').value,
           micDeviceId: ($('#set-mic-device') || {}).value || '',
+          micGain: Math.round(Number(($('#set-mic-gain') || {}).value || 100)) / 100,
           outputDeviceIds: Array.from(($('#set-outputs') || { selectedOptions: [] }).selectedOptions)
             .map((o) => o.value)
             .filter(Boolean),
@@ -1799,6 +1851,17 @@
 
       this.fillDeviceLists();
       this.applyAudioDevices();
+      const gain = $('#set-mic-gain');
+      if (gain) {
+        gain.value = String(Math.round((Number(SL.settings.micGain) || 1) * 100));
+        const label = $('#mic-gain-value');
+        if (label) label.textContent = gain.value + '%';
+        gain.oninput = () => {
+          if (label) label.textContent = gain.value + '%';
+          if (SL.Noise) SL.Noise.setGain(Number(gain.value) / 100);
+          SL.settings.micGain = Number(gain.value) / 100;
+        };
+      }
       const noise = $('#set-noise');
       if (noise) noise.value = SL.settings.noiseLevel || 'medium';
       const ptt = $('#set-ptt');
@@ -2169,6 +2232,18 @@
       SL.App.leaveRoom();
       out.errorsAfter = window.__slErrors.slice(0, 8);
       return out;
+    },
+
+    async setMicGainTest(value) {
+      await SL.saveSettings({ micGain: value });
+      if (SL.Noise) SL.Noise.setGain(value);
+      return SL.Noise ? SL.Noise.stats() : null;
+    },
+
+    async rosterStates() {
+      const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
+      const roster = isOwner ? SL.Host.participants : SL.Viewer.participants;
+      return roster.map((p) => ({ nick: p.nick, mic: p.mic, deaf: p.deaf }));
     },
 
     async roomUi() {

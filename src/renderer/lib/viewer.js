@@ -28,6 +28,7 @@
   let hostId = null;
   let roomName = '';
   let roomPassword = '';
+  let lastSentState = '';
   let lastChallenge = null;
   let shareActive = false;
   let controlUiHooks = null;
@@ -314,6 +315,17 @@
   async function onSignal(msg) {
     if (!msg || !msg.t) return;
 
+    if (msg.t === 'state') {
+      if (msg.from === selfId) return;
+      const person = roster.find((p) => p.vid === msg.from);
+      if (person) {
+        person.mic = msg.mic || 'off';
+        person.deaf = !!msg.deaf;
+      }
+      if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
+      return;
+    }
+
     if (msg.t === 'auth') {
       hostId = msg.from || hostId;
       lastChallenge = { nonce: msg.nonce, from: msg.from };
@@ -557,6 +569,25 @@
       }
     },
 
+    /** Своё состояние: микрофон и «не слышу других» (только при изменении). */
+    broadcastState() {
+      if (!signal) return;
+      const micOn = !!(SL.Voice && SL.Voice.micOn);
+      const muted = !!(SL.Voice && SL.Voice.muted);
+      const deaf = !!(SL.Voice && SL.Voice.masterMuted);
+      const key = (micOn ? (muted ? 'muted' : 'on') : 'off') + '|' + deaf;
+      if (key === lastSentState) return;
+      lastSentState = key;
+      signal
+        .send({
+          t: 'state',
+          mic: micOn ? (muted ? 'muted' : 'on') : 'off',
+          deaf,
+          nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость',
+        })
+        .catch(() => {});
+    },
+
     async sendReaction(emoji) {
       if (!signal) return false;
       await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость' });
@@ -631,6 +662,7 @@
 
     leave() {
       lastChallenge = null;
+      lastSentState = '';
       stopStats();
       stopHello();
       try {

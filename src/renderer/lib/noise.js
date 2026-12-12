@@ -23,6 +23,8 @@
   let gate = null;
   let compressor = null;
   let destination = null;
+  let gainNode = null;
+  let micGain = 1;
   let analyser = null;
   let monitor = null;
   let loop = null;
@@ -73,10 +75,10 @@
     },
 
     /** Обработанная дорожка или null, если фильтр не нужен. */
-    process(stream, key) {
+    process(stream, key, gain = 1) {
       this.dispose();
       levelKey = LEVELS[key] ? key : 'medium';
-      if (levelKey === 'off') return null;
+      micGain = Math.max(0, Math.min(3, Number(gain) || 1));
       rawStream = stream;
 
       try {
@@ -91,6 +93,9 @@
 
         gate = ctx.createGain();
         gate.gain.value = 1;
+
+        gainNode = ctx.createGain();
+        gainNode.gain.value = micGain;
 
         compressor = ctx.createDynamicsCompressor();
         compressor.threshold.value = -20;
@@ -109,7 +114,8 @@
         source.connect(analyser);
         source.connect(highpass);
         highpass.connect(gate);
-        gate.connect(compressor);
+        gate.connect(gainNode);
+        gainNode.connect(compressor);
         compressor.connect(destination);
 
         loop = setInterval(tick, 20);
@@ -124,6 +130,17 @@
         this.dispose();
         return null;
       }
+    },
+
+    /** Громкость своего микрофона (0..3, где 1 — 100 %). */
+    setGain(value) {
+      micGain = Math.max(0, Math.min(3, Number(value) || 0));
+      if (gainNode && ctx) gainNode.gain.setTargetAtTime(micGain, ctx.currentTime, 0.05);
+      return micGain;
+    },
+
+    get gain() {
+      return micGain;
     },
 
     setLevel(key) {
@@ -143,8 +160,9 @@
       return {
         level: levelKey,
         active: !!ctx,
+        gain: micGain,
         rms: Math.round(lastRms * 1000) / 1000,
-        gain: Math.round(openRatio * 100) / 100,
+        gate: Math.round(openRatio * 100) / 100,
         track: processedTrack ? processedTrack.readyState : null,
       };
     },
@@ -154,7 +172,7 @@
       loop = null;
       if (monitor) clearInterval(monitor);
       monitor = null;
-      for (const node of [source, highpass, gate, compressor, analyser]) {
+      for (const node of [source, highpass, gate, gainNode, compressor, analyser]) {
         try {
           node && node.disconnect();
         } catch {
@@ -166,6 +184,7 @@
         ctx = null;
       }
       source = null;
+      gainNode = null;
       highpass = null;
       gate = null;
       compressor = null;

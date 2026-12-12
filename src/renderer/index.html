@@ -27,6 +27,17 @@
         <rect x="9" y="2.8" width="6" height="10.4" rx="3" />
         <path d="M5.6 11.4a6.4 6.4 0 0 0 12.8 0M12 17.8v3.4M8.8 21.2h6.4" />
       </symbol>
+      <symbol id="i-mic-off" viewBox="0 0 24 24">
+        <rect x="9" y="2.8" width="6" height="10.4" rx="3" />
+        <path d="M5.6 11.4a6.4 6.4 0 0 0 12.8 0M12 17.8v3.4M8.8 21.2h6.4M4 3.5 20.5 20" />
+      </symbol>
+      <symbol id="i-headphones-off" viewBox="0 0 24 24">
+        <path d="M4 15v-3a8 8 0 0 1 13.5-5.8M20 15v-3c0-1-.2-2-.6-2.9" />
+        <rect x="2.6" y="14.6" width="4.4" height="6.2" rx="2" />
+        <rect x="17" y="14.6" width="4.4" height="6.2" rx="2" />
+        <path d="M4 3.5 20.5 20" />
+      </symbol>
+
       <symbol id="i-gear" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="3.1" />
         <path d="M12 2.8v2.4M12 18.8v2.4M4.6 4.6l1.7 1.7M17.7 17.7l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.6 19.4l1.7-1.7M17.7 6.3l1.7-1.7" />
@@ -774,6 +785,11 @@
           <label class="field">
             <span class="field-label">Микрофон</span>
             <select class="input select" id="set-mic-device"></select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Громкость своего микрофона: <b id="mic-gain-value">100%</b></span>
+            <input type="range" class="range" id="set-mic-gain" min="0" max="200" step="5" value="100" style="width:100%" />
           </label>
 
           <label class="field">

@@ -79,6 +79,7 @@
         if (!msg || typeof msg !== 'object') return;
         if (msg.from === selfId) return;
         if (msg.to && msg.to !== selfId) return;
+        if (SL.log) SL.log('[sig] recv', msg.t, 'from', msg.from, '->', msg.to || '*');
         if (msg.id) {
           if (state.seen.has(msg.id)) return;
           state.seen.add(msg.id);

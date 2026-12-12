@@ -291,11 +291,13 @@
 
       // Шумоизоляция: обработанная дорожка подменяет микрофон в соединениях.
       const wanted = (SL.settings && SL.settings.noiseLevel) || 'medium';
+      const gain = Number(SL.settings && SL.settings.micGain);
       let processed = null;
       try {
-        processed = SL.Noise && wanted !== 'off' ? SL.Noise.process(stream, wanted) : null;
+        // Цепочка нужна всегда: в ней же живёт регулятор громкости микрофона.
+        processed = SL.Noise ? SL.Noise.process(stream, wanted, Number.isFinite(gain) ? gain : 1) : null;
       } catch (err) {
-        console.warn('[voice] noise suppression failed', err && err.message);
+        console.warn('[voice] mic chain failed', err && err.message);
       }
       micTrack = processed || rawTrack;
       if (micTrack) {

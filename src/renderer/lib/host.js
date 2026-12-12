@@ -19,6 +19,8 @@
   const participants = new Map(); // vid -> { vid, nick } — все в комнате, включая голос-онли
   const pendingAuth = new Map(); // vid -> { nonces, nick } — ждём ответ на пароль
   const waitingRoom = new Map(); // vid -> { nick, at } — просят войти
+  const peerStates = new Map(); // vid -> { mic, deaf }
+  let lastSentState = '';
   let sources = [];
   let statsTimer = null;
   let meterTimer = null;
@@ -374,6 +376,12 @@
 
     if (msg.t === 'voice-offer' || msg.t === 'voice-answer') {
       await SL.Voice.handleSignal(msg);
+      return;
+    }
+
+    if (msg.t === 'state') {
+      peerStates.set(msg.from, { mic: msg.mic || 'off', deaf: !!msg.deaf });
+      broadcastRoster();
       return;
     }
 
@@ -767,9 +775,25 @@
     }
   }
 
+  function myState() {
+    const micOn = !!(SL.Voice && SL.Voice.micOn);
+    const muted = !!(SL.Voice && SL.Voice.muted);
+    return { mic: micOn ? (muted ? 'muted' : 'on') : 'off', deaf: !!(SL.Voice && SL.Voice.masterMuted) };
+  }
+
   function rosterList() {
-    const me = { vid: selfId, nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост', host: true };
-    const others = Array.from(participants.values()).map((p) => ({ vid: p.vid, nick: p.nick, host: false }));
+    const me = {
+      vid: selfId,
+      nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
+      host: true,
+      ...myState(),
+    };
+    const others = Array.from(participants.values()).map((p) => ({
+      vid: p.vid,
+      nick: p.nick,
+      host: false,
+      ...(peerStates.get(p.vid) || { mic: 'off', deaf: false }),
+    }));
     return [me, ...others];
   }
 
@@ -932,6 +956,7 @@
     /** Включить микрофон в голосовом канале. */
     async enableMic(deviceId) {
       await SL.Voice.enableMic(deviceId);
+      broadcastRoster(true);
       notify();
       return true;
     },
@@ -939,8 +964,21 @@
     toggleMic() {
       if (!SL.Voice.micOn) return this.enableMic();
       SL.Voice.setMuted(!SL.Voice.muted);
+      broadcastRoster(true);
       notify();
       return SL.Voice.muted;
+    },
+
+    /** Сообщить всем своё состояние (микрофон / «не слышу») — только при изменении. */
+    broadcastState() {
+      if (!signal) return;
+      const st = myState();
+      const key = st.mic + '|' + st.deaf;
+      if (key === lastSentState) return;
+      lastSentState = key;
+      const me = (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост';
+      signal.send({ t: 'state', mic: st.mic, deaf: st.deaf, nick: me }).catch(() => {});
+      broadcastRoster(true);
     },
 
     /** Начать демонстрацию в уже созданной комнате. */

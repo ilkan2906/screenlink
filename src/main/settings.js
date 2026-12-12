@@ -9,6 +9,7 @@ const DEFAULTS = {
   shareAudio: true,
   noiseLevel: 'medium',
   micDeviceId: '',
+  micGain: 1,
   outputDeviceIds: [],
   pttEnabled: true,
   sounds: false,

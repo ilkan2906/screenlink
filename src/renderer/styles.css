@@ -2194,3 +2194,8 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
 }
 
 #modal-logs { z-index: 55; }
+
+.p-badges { display: inline-flex; gap: 3px; margin-right: 4px; vertical-align: middle; }
+.p-badge { display: inline-flex; color: #ff9aa4; }
+.p-badge .ic { width: 13px; height: 13px; stroke-width: 2; }
+.p-badge--deaf { color: #ffcf8a; }

@@ -772,6 +772,8 @@ async function runE2EVoice() {
 
     out.noise = await js(v1, 'SL.Voice.stats().noise');
     out.chatSent = await js(hostWin, 'SL.test.sendChatTest("проверка чата")');
+    out.ownChat = await js(hostWin, 'SL.test.chatLog()');
+    out.micGain = await js(v1, 'SL.test.setMicGainTest(1.5)');
     await sleep(2500);
     out.chatV1 = await js(v1, 'SL.test.chatLog()');
     out.chatV2 = await js(v2, 'SL.test.chatLog()');
@@ -789,7 +791,10 @@ async function runE2EVoice() {
     out.recordings = fs.readdirSync(dir).filter((f) => f.endsWith('.webm')).map((f) => fs.statSync(path.join(dir, f)).size);
     out.stopShareEarly = await js(hostWin, 'SL.test.stopSharingRoom()');
 
+    out.statesBefore = await js(hostWin, 'SL.test.rosterStates()');
     out.masterMuteOff = await js(v1, 'SL.test.masterMute()');
+    await sleep(1500);
+    out.statesAfter = await js(hostWin, 'SL.test.rosterStates()');
     await sleep(1200);
     out.masterMuteOn = await js(v1, 'SL.test.masterMute()');
     out.host = await js(hostWin, 'SL.test.roomSnapshot()');
@@ -836,6 +841,9 @@ async function runE2EVoice() {
       out.afterStop1.voice.peers.every((p) => p.state === 'connected') &&
       out.noise && out.noise.active === true && out.noise.level === 'medium' &&
       out.chatV1 && out.chatV1.some((line) => line.includes('проверка чата')) &&
+      out.ownChat && out.ownChat.some((line) => line.includes('проверка чата')) &&
+      out.micGain && out.micGain.gain === 1.5 &&
+      out.statesAfter && out.statesAfter.some((p) => p.deaf === true) &&
       out.reactionV1 > 0 &&
       out.recordings && out.recordings.some((s) => s > 5000) &&
       out.chatV2 && out.chatV2.some((line) => line.includes('проверка чата')) &&
