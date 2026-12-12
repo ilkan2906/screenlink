@@ -147,6 +147,18 @@
   }
 
   function updateFoot() {
+    // Предупреждаем про эхо: без наушников голос собеседника попадёт в системный звук.
+    try {
+      const audioOn = el.audio && el.audio.checked;
+      const hint = SL.$('#picker-hint');
+      if (audioOn && hint && st.kind === 'screen') {
+        hint.dataset.audio = '1';
+      } else if (hint) {
+        delete hint.dataset.audio;
+      }
+    } catch {
+      /* ignore */
+    }
     const isCamera = st.kind === 'camera';
     const picked = selectedSources();
     const cameraReady = st.cameraOn ? !!camStream : true;

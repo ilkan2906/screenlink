@@ -698,18 +698,36 @@
   async function captureScreen(sourceId, withSystemAudio) {
     const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
     await window.sl.selectSource(sourceId, withSystemAudio);
-    const media = await navigator.mediaDevices.getDisplayMedia({
+    const videoConstraints = {
       // resizeMode 'none' — источник отдаётся целиком, без обрезки под пресет.
-      video: {
-        frameRate: { ideal: P.fps, max: P.fps },
-        width: { ideal: P.w },
-        height: { ideal: P.h },
-        resizeMode: 'none',
-      },
-      audio: withSystemAudio
-        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-        : false,
-    });
+      frameRate: { ideal: P.fps, max: P.fps },
+      width: { ideal: P.w },
+      height: { ideal: P.h },
+      resizeMode: 'none',
+    };
+    // restrictOwnAudio: звук самого ScreenLink (голос собеседника) не попадает в захват —
+    // иначе при колонках у хоста зритель слышит собственный голос (эхо).
+    const audioConstraints = {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      restrictOwnAudio: true,
+      suppressLocalAudioPlayback: true,
+    };
+    let media;
+    try {
+      media = await navigator.mediaDevices.getDisplayMedia({
+        video: videoConstraints,
+        audio: withSystemAudio ? audioConstraints : false,
+      });
+    } catch (err) {
+      // Старые сборки Chromium не знают этих ограничений — повторяем без них.
+      if (SL.log) SL.log('[host] capture retry without audio flags:', String((err && err.message) || err));
+      media = await navigator.mediaDevices.getDisplayMedia({
+        video: videoConstraints,
+        audio: withSystemAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+      });
+    }
     const video = media.getVideoTracks()[0];
     if (!video) throw new Error('система не отдала видеопоток');
     video.contentHint = 'detail';
@@ -728,6 +746,11 @@
     try {
       const st = video.getSettings();
       if (SL.log) SL.log('[host] capture', sourceId, st.width + 'x' + st.height, 'fps', st.frameRate);
+      const at = media.getAudioTracks()[0];
+      if (at && SL.log) {
+        const as = at.getSettings();
+        SL.log('[host] capture audio', JSON.stringify({ restrictOwnAudio: as.restrictOwnAudio, suppress: as.suppressLocalAudioPlayback }));
+      }
     } catch {
       /* ignore */
     }
@@ -1196,6 +1219,10 @@
       startAdaptive();
 
       for (const p of participants.values()) await addViewer(p.vid, p.nick);
+      if (hasRole('system') && SL.toast && !SL.__sysAudioHint) {
+        SL.__sysAudioHint = true;
+        SL.toast('Системный звук идёт в демонстрацию. Без наушников собеседник услышит сам себя', 'info', 6000);
+      }
       try {
         await signal.send({ t: 'share-start', code, host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
       } catch {

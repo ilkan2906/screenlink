@@ -2999,7 +2999,13 @@
       const t0 = performance.now();
       const media = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 60, max: 60 } },
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          restrictOwnAudio: true,
+          suppressLocalAudioPlayback: true,
+        },
       });
       const grabMs = Math.round(performance.now() - t0);
       const vt = media.getVideoTracks()[0];
