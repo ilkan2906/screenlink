@@ -50,7 +50,23 @@
 
     pc.onconnectionstatechange = () => {
       entry.connected = pc.connectionState === 'connected';
+      if (SL.log) SL.log('[voice] peer', vid, 'conn=' + pc.connectionState, 'ice=' + pc.iceConnectionState);
+      if (pc.connectionState === 'failed') {
+        if (SL.log) SL.log('[voice] peer', vid, 'FAILED — нужен TURN');
+        if (SL.App && SL.App.onVoiceFailed) SL.App.onVoiceFailed(vid);
+      }
       notifyPeers();
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (SL.log) SL.log('[voice] peer', vid, 'ice=' + pc.iceConnectionState);
+    };
+
+    pc.onicecandidate = (e) => {
+      const c = e.candidate;
+      if (!c || !SL.log) return;
+      const m = / typ (host|srflx|prflx|relay)/.exec(c.candidate || '');
+      SL.log('[voice] peer', vid, 'cand', m ? m[1] : '?');
     };
 
     pc.ontrack = (event) => {
@@ -172,7 +188,7 @@
     try {
       const offer = await entry.pc.createOffer();
       await entry.pc.setLocalDescription(offer);
-      await SL.waitIce(entry.pc, 1500);
+      await SL.waitIce(entry.pc, 4500);
       await send({ t: 'voice-offer', to: vid, from: selfId, sdp: entry.pc.localDescription.sdp });
     } catch (err) {
       console.warn('[voice] call failed', vid, err && err.message);
@@ -199,7 +215,7 @@
         }
         const answer = await entry.pc.createAnswer();
         await entry.pc.setLocalDescription(answer);
-        await SL.waitIce(entry.pc, 1500);
+        await SL.waitIce(entry.pc, 4500);
         await send({ t: 'voice-answer', to: msg.from, from: selfId, sdp: entry.pc.localDescription.sdp });
       } catch (err) {
         console.warn('[voice] answer failed', err && err.message);
@@ -428,6 +444,47 @@
     /** Локальный микрофон как поток. */
     localStream() {
       return micTrack ? new MediaStream([micTrack]) : null;
+    },
+
+    /** Подробная диагностика голоса: ICE, байты, устройства. */
+    async diag() {
+      const out = [];
+      for (const p of peers.values()) {
+        const info = {
+          vid: p.vid,
+          conn: p.pc.connectionState,
+          ice: p.pc.iceConnectionState,
+          gather: p.pc.iceGatheringState,
+          audioEl: !!(p.audioEl && p.audioEl.srcObject),
+          volume: p.audioEl ? p.audioEl.volume : null,
+          muted: p.audioEl ? p.audioEl.muted : null,
+          sink: (p.audioEl && p.audioEl.sinkId) || '',
+          bytesIn: 0,
+          bytesOut: 0,
+          pair: '',
+          relay: false,
+        };
+        try {
+          const report = await p.pc.getStats();
+          const pairs = [];
+          report.forEach((r) => {
+            if (r.type === 'inbound-rtp' && r.kind === 'audio') info.bytesIn += r.bytesReceived || 0;
+            if (r.type === 'outbound-rtp' && r.kind === 'audio') info.bytesOut += r.bytesSent || 0;
+            if (r.type === 'candidate-pair' && r.state === 'succeeded') pairs.push(r);
+            if (r.type === 'local-candidate' && r.candidateType === 'relay') info.relay = true;
+          });
+          const pair = pairs[pairs.length - 1];
+          if (pair) {
+            const l = report.get(pair.localCandidateId);
+            const r2 = report.get(pair.remoteCandidateId);
+            info.pair = (l ? l.candidateType : '?') + '/' + (r2 ? r2.candidateType : '?');
+          }
+        } catch {
+          /* ignore */
+        }
+        out.push(info);
+      }
+      return { peers: out, mic: !!micTrack, muted, masterMuted, sinks: sinkIds.slice() };
     },
 
     /** Байты входящего аудио по каждому пиру — для автотестов. */

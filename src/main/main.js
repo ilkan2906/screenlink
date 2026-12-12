@@ -582,6 +582,7 @@ async function runE2ERooms() {
     out.hostAfterRejoin = await js(hostWin, 'SL.test.roomsState()');
     out.guestRecent = await js(guestWin, "(SL.settings.recentRooms || []).map((r) => r.code)");
 
+    out.checkRoomBtn = await js(guestWin, 'SL.test.checkRoomTest(' + JSON.stringify(code) + ')');
     out.closed = await js(hostWin, "SL.Host.stop(), 'closed'");
     await sleep(800);
     out.reopened = await js(hostWin, 'SL.test.reopenFromMyRooms()');
@@ -595,6 +596,8 @@ async function runE2ERooms() {
       out.sigHost && out.sigHost.total >= 2 && out.sigHost.online >= 1 &&
       out.sigViewer && out.sigViewer.total >= 2 && out.sigViewer.online >= 1 &&
       out.sigHost.peers.some((p) => p.ver && p.ver.length > 3) &&
+      out.checkRoomBtn && out.checkRoomBtn.res && out.checkRoomBtn.res.ok === true &&
+      out.checkRoomBtn.text.indexOf('на связи') >= 0 &&
       out.ping && out.ping.ok === true &&
       out.guestNick && out.guestNick.some((n) => n.includes('Друг')) &&
       out.rejoin && out.rejoin.active === true && out.rejoin.participants === 2 &&
@@ -802,6 +805,7 @@ async function runE2EVoice() {
     out.statesAfter = await js(hostWin, 'SL.test.rosterStates()');
     await sleep(1200);
     out.masterMuteOn = await js(v1, 'SL.test.masterMute()');
+    out.voiceDiag = await js(hostWin, 'SL.test.voiceDiagTest()');
     out.host = await js(hostWin, 'SL.test.roomSnapshot()');
     out.viewer1 = await js(v1, 'SL.test.roomSnapshot()');
     out.viewer2 = await js(v2, 'SL.test.roomSnapshot()');
@@ -838,6 +842,7 @@ async function runE2EVoice() {
       out.host && out.host.participants.length === 3 &&
       out.viewer1 && out.viewer1.participants.length === 3 &&
       out.viewer2 && out.viewer2.participants.length === 3 &&
+      out.voiceDiag && out.voiceDiag.peers.length === 2 && out.voiceDiag.peers.every((p) => p.conn === 'connected' && p.bytesIn > 0 && p.bytesOut > 0) &&
       voiceOk(out.host) && voiceOk(out.viewer1) && voiceOk(out.viewer2) &&
       out.afterShare1 && out.afterShare1.videos >= 1 && out.afterShare1.playerHidden === false &&
       out.afterShare2 && out.afterShare2.videos >= 1 &&

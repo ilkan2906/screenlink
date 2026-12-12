@@ -606,6 +606,40 @@
       return true;
     },
 
+    /** Проверка комнаты без входа: отправляем ping и ждём pong от хоста. */
+    async probe(rawCode, timeoutMs = 7000) {
+      const normalized = SL.normalizeCode(rawCode);
+      if (normalized.length !== 8) throw new Error('код должен состоять из 8 символов');
+      let got = null;
+      const sig = await SL.Signal.open({ code: normalized, role: 'viewer', onMessage: (m) => { if (m.t === 'pong') got = m; } });
+      try {
+        await sig.send({ t: 'ping', vid: sig.selfId });
+        const started = Date.now();
+        while (Date.now() - started < timeoutMs) {
+          if (got) {
+            return {
+              ok: true,
+              host: !!got.host,
+              room: got.room && got.room.name ? got.room.name : '',
+              server: sig.server,
+              online: sig.onlineCount,
+              total: (sig.serverStates ? sig.serverStates().length : 1),
+            };
+          }
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        return {
+          ok: false,
+          reason: 'никто не ответил',
+          server: sig.server,
+          online: sig.onlineCount,
+          total: (sig.serverStates ? sig.serverStates().length : 1),
+        };
+      } finally {
+        try { sig.close(); } catch { /* ignore */ }
+      }
+    },
+
     /** Проверка связи: есть ли кто-то в комнате (пинг-понг через сигнализацию). */
     async ping(timeoutMs = 5000) {
       if (!signal) return { ok: false, reason: 'нет соединения с сервером сигнализации' };

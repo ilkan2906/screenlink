@@ -849,6 +849,11 @@
           const li = document.createElement('li');
           const av = document.createElement('span');
           av.className = 'participant-avatar' + (speaking ? ' is-speaking' : '');
+          const voicePeer = (SL.Voice && SL.Voice.peers ? SL.Voice.peers : []).find((p) => p.vid === person.vid);
+          if (voicePeer && !voicePeer.connected) {
+            av.classList.add('needs-click');
+            av.title = 'Голос с этим человеком не соединился (NAT/фаервол)';
+          }
           av.textContent = SL.initials(person.nick);
           if (isMe && (!SL.Voice || !SL.Voice.micOn || SL.Voice.muted)) {
             const off = document.createElement('span');
@@ -1369,27 +1374,25 @@
         this.onViewerStatus('Сначала введи код из 8 символов', true);
         return;
       }
-      this.onViewerStatus('Проверяю связь: отправляю запрос в комнату…');
+      this.onViewerStatus('Проверяю связь с комнатой ' + SL.formatCode(code) + '…');
       try {
-        if (!SL.Viewer.active) {
-          const pw = $('#join-password');
-          SL.Viewer.setPassword(pw ? pw.value : '');
-          await SL.Viewer.join(code, SL.displayName());
-        }
-        const res = await SL.Viewer.ping(6000);
+        const res = await SL.Viewer.probe(code, 8000);
+        const sig = 'Серверов сигнализации: ' + res.online + '/' + res.total + '.';
         if (res.ok) {
           this.onViewerStatus(
-            'Хост на связи. Сервер: ' + (SL.Viewer.serverUrl || '?') + '. Если картинки нет — дело в NAT, нужен TURN.',
+            'Хост на связи' + (res.room ? ' (комната «' + res.room + '»)' : '') + '. ' + sig + ' Можно заходить.',
           );
         } else {
           this.onViewerStatus(
-            'Из комнаты никто не ответил (' + res.reason + '). Проверь: тот же код? тот же сервер сигнализации: ' +
-              (SL.Viewer.serverUrl || '?'),
+            'Никто не ответил. ' + sig +
+              ' Проверь: тот же код? у друга включена демонстрация или комната?',
             true,
           );
         }
+        return res;
       } catch (err) {
         this.onViewerStatus('Не удалось проверить: ' + ((err && err.message) || err), true);
+        return { ok: false, reason: String((err && err.message) || err) };
       }
     },
 
@@ -1444,6 +1447,8 @@
         if (e.key === 'Enter') this.joinFromUi();
       });
       this.on('#btn-join', 'click', () => this.joinFromUi());
+      this.on('#btn-check-room', 'click', () => this.checkRoom());
+      this.on('#btn-voice-diag', 'click', () => this.showVoiceDiag());
       this.on('#btn-back-home', 'click', () => this.go('home'));
 
       this.on('#btn-mute', 'click', () => {
@@ -2127,7 +2132,10 @@
       const input = $('#join-code');
       if (input) input.value = SL.formatCode(code);
       await SL.App.joinFromUi();
-      await new Promise((r) => setTimeout(r, 3500));
+      // Ростер приходит не мгновенно, особенно через публичные серверы.
+      for (let i = 0; i < 14 && SL.Viewer.participants.length < 2; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
       return { active: SL.Viewer.active, participants: SL.Viewer.participants.length };
     },
 
@@ -2271,6 +2279,17 @@
       await SL.saveSettings({ micGain: value });
       if (SL.Noise) SL.Noise.setGain(value);
       return SL.Noise ? SL.Noise.stats() : null;
+    },
+
+    async voiceDiagTest() {
+      return SL.Voice && SL.Voice.diag ? SL.Voice.diag() : null;
+    },
+
+    async checkRoomTest(code) {
+      const input = $('#join-code');
+      if (input) input.value = SL.formatCode(code);
+      const res = await SL.App.checkRoom();
+      return { res: res || null, text: ($('#join-status') || {}).textContent || '' };
     },
 
     async signalTest() {

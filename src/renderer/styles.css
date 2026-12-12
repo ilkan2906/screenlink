@@ -2208,3 +2208,13 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
 .sig-status b { font-weight: 600; }
 .sig-status--warn { color: #ffcf8a; }
 .sig-status--bad { color: #ff9aa4; }
+
+.voice-diag {
+  margin: 6px 0 0; padding: 8px; border-radius: 8px;
+  background: rgba(255,255,255,.04); color: #b9bbc6;
+  font: 11px/1.45 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto;
+}
+.p-voice { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+.p-voice--bad { background: #ff6b7a; box-shadow: 0 0 0 3px rgba(255,107,122,.16); }
+.p-voice--ok { background: #4ade80; }

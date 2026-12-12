@@ -222,6 +222,7 @@
     ];
 
     const turn = SL.settings.turn || {};
+    const freeTurn = SL.settings.freeTurn !== false;
     if (turn.url) {
       iceServers.push({
         urls: String(turn.url)
@@ -230,6 +231,15 @@
           .filter(Boolean),
         username: turn.username || undefined,
         credential: turn.credential || undefined,
+      });
+    }
+
+    if (!turn.url && freeTurn) {
+      // Бесплатный публичный TURN (openrelay.metered.ca) — спасает при строгом NAT.
+      iceServers.push({
+        urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'],
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
       });
     }
 
