@@ -398,6 +398,9 @@
     get active() {
       return !!signal;
     },
+    get code() {
+      return code;
+    },
     get codeText() {
       return code ? SL.formatCode(code) : '';
     },

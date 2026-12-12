@@ -82,6 +82,8 @@
         <span class="brand-ver" id="app-version"></span>
       </div>
       <div class="top-actions">
+        <span class="badge" id="room-badge" hidden></span>
+        <button class="btn btn--tiny btn--danger" id="btn-room-exit" hidden>Выйти</button>
         <button class="btn btn--tiny btn--update" id="btn-update" hidden>
           <svg class="ic"><use href="#i-download" /></svg><span id="update-label">Обновление</span>
         </button>
@@ -190,7 +192,10 @@
             <div class="panel">
               <div class="panel-head">
                 <span class="panel-label">Голос</span>
-                <button class="btn btn--tiny" id="btn-mic">Включить микрофон</button>
+                <div style="display:flex; gap:6px">
+                  <button class="btn btn--tiny" id="btn-mic">Включить микрофон</button>
+                  <button class="btn btn--tiny" id="btn-master-mute">Выключить звук</button>
+                </div>
               </div>
               <ul class="participants" id="participants">
                 <li class="empty">В комнате только ты</li>
@@ -293,9 +298,23 @@
 
         <div class="voice-room" id="voice-room" hidden>
           <h2>Голосовая комната</h2>
+          <div class="voice-code">
+            <output class="code" id="voice-code">····-····</output>
+            <button class="icon-btn" id="btn-voice-copy" title="Скопировать код">
+              <svg class="ic"><use href="#i-copy" /></svg>
+            </button>
+            <button class="icon-btn" id="btn-voice-link" title="Скопировать ссылку-приглашение">
+              <svg class="ic"><use href="#i-link" /></svg>
+            </button>
+          </div>
           <p class="muted" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
           <div class="participants-grid" id="voice-participants"></div>
-          <button class="btn btn--primary" id="btn-mic-watch">Включить микрофон</button>
+          <div class="voice-actions">
+            <button class="btn btn--primary" id="btn-mic-watch">Включить микрофон</button>
+            <button class="btn" id="btn-voice-master">Выключить звук</button>
+            <button class="btn btn--danger" id="btn-voice-leave">Выйти из комнаты</button>
+          </div>
+          <p class="hint">«Выключить звук» — ты не слышишь никого и тебя тоже не слышно.</p>
         </div>
       </section>
     </main>

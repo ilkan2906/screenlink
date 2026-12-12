@@ -1691,3 +1691,41 @@ select.input:focus option:checked {
   background: rgba(255, 95, 112, 0.14);
   color: #ffb3bb;
 }
+
+/* кнопки и код на экране голосовой комнаты */
+.voice-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.voice-code .code { font-size: 22px; letter-spacing: 2px; }
+
+.voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+#room-badge { font-size: 12px; }
+#btn-room-exit { height: 32px; }
+
+/* На узком окне боковая панель не должна обрезаться */
+@media (max-width: 940px) {
+  .share-layout {
+    overflow: auto;
+    grid-template-rows: minmax(240px, 45vh) auto;
+  }
+  .side { overflow: visible; }
+}
+
+.voice-room { overflow: auto; }
+
+/* главный экран не должен обрезаться в маленьком окне */
+.screen[data-screen="home"] { overflow: auto; }
+.screen[data-screen="watch"] { overflow: hidden; }

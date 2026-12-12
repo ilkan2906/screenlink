@@ -19,6 +19,7 @@
   let micTrack = null;
   let micDeviceId = null;
   let muted = false;
+  let masterMuted = false;
   let localLevel = 0;
   let localCtx = null;
   let localTimer = null;
@@ -69,6 +70,7 @@
     el.autoplay = true;
     el.srcObject = stream;
     el.volume = entry.volume;
+    el.muted = masterMuted;
     el.style.display = 'none';
     document.body.appendChild(el);
     el.play().catch(() => {});
@@ -327,6 +329,20 @@
     toggleMuted() {
       this.setMuted(!muted);
       return muted;
+    },
+
+    /** Полный «mute»: не слышим никого (микрофон глушится отдельно). */
+    setMasterMute(on) {
+      masterMuted = !!on;
+      for (const p of peers.values()) {
+        if (p.audioEl) p.audioEl.muted = masterMuted;
+      }
+      notifyPeers();
+      return masterMuted;
+    },
+
+    get masterMuted() {
+      return masterMuted;
     },
 
     setPeerVolume(vid, volume) {

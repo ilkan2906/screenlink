@@ -562,11 +562,16 @@ async function runE2EVoice() {
     await sleep(4000);
 
     // Все трое включают микрофон — дальше голосовой mesh.
+    out.roomUi = await js(v1, 'SL.test.roomUi()');
+    out.roomUiHost = await js(hostWin, 'SL.test.roomUi()');
     out.micHost = await js(hostWin, 'SL.test.micOn()');
     out.mic1 = await js(v1, 'SL.test.micOn()');
     out.mic2 = await js(v2, 'SL.test.micOn()');
     await sleep(8000);
 
+    out.masterMuteOff = await js(v1, 'SL.test.masterMute()');
+    await sleep(1200);
+    out.masterMuteOn = await js(v1, 'SL.test.masterMute()');
     out.host = await js(hostWin, 'SL.test.roomSnapshot()');
     out.viewer1 = await js(v1, 'SL.test.roomSnapshot()');
     out.viewer2 = await js(v2, 'SL.test.roomSnapshot()');
@@ -602,6 +607,8 @@ async function runE2EVoice() {
       out.stopShare && out.stopShare.voiceOnly === true &&
       out.afterStop1 && out.afterStop1.videos === 0 && out.afterStop1.voiceRoomHidden === false &&
       out.afterStop1.voice.peers.every((p) => p.state === 'connected') &&
+      out.masterMuteOff && out.masterMuteOff.masterMuted === true && out.masterMuteOff.micMuted === true &&
+      out.masterMuteOn && out.masterMuteOn.masterMuted === false &&
       out.afterStop2 && out.afterStop2.videos === 0
     );
   } catch (err) {

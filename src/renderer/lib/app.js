@@ -175,10 +175,57 @@
       $('#btn-voice').addEventListener('click', () => this.createVoiceRoom());
     },
 
+    /** Код текущей комнаты (хост или зритель). */
+    currentCode() {
+      if (SL.Host.code) return SL.Host.code;
+      return SL.Viewer.code || '';
+    },
+
+    /** Универсальный выход из комнаты. */
+    leaveRoom() {
+      if (SL.Host.code) SL.Host.stop();
+      if (SL.Viewer.active) SL.Viewer.leave();
+      SL.Player.clear();
+      const voice = $('#voice-room');
+      if (voice) voice.hidden = true;
+      this.renderRoomChrome();
+      this.go('home');
+    },
+
+    /** Шапка: код комнаты и кнопка «Выйти» — видны в любом режиме комнаты. */
+    renderRoomChrome() {
+      const inRoom = !!(SL.Host.code || SL.Viewer.active);
+      const exit = $('#btn-room-exit');
+      const badge = $('#room-badge');
+      if (exit) exit.hidden = !inRoom;
+      if (badge) {
+        badge.hidden = !inRoom;
+        badge.textContent = inRoom ? 'комната ' + SL.formatCode(this.currentCode()) : '';
+      }
+      const codeEl = $('#voice-code');
+      if (codeEl) codeEl.textContent = this.currentCode() ? SL.formatCode(this.currentCode()) : '····-····';
+    },
+
+    /** «Выключить звук»: не слышу никого и меня не слышно. */
+    toggleMasterMute() {
+      const next = !(SL.Voice && SL.Voice.masterMuted);
+      if (SL.Voice) SL.Voice.setMasterMute(next);
+      if (SL.Voice && SL.Voice.micOn) SL.Voice.setMuted(next);
+      SL.Player.setMuted(next);
+      for (const id of ['#btn-master-mute', '#btn-voice-master']) {
+        const btn = $(id);
+        if (!btn) continue;
+        btn.textContent = next ? 'Включить звук' : 'Выключить звук';
+        btn.classList.toggle('is-mic-muted', next);
+      }
+      SL.toast(next ? 'Звук выключен: ты никого не слышишь и тебя не слышно' : 'Звук включён', 'info', 3000);
+    },
+
     async createVoiceRoom() {
       try {
         await SL.Host.start({ voiceOnly: true, preset: SL.settings.preset });
         this.go('share');
+        this.renderRoomChrome();
         this.renderHost();
         this.renderParticipants();
         SL.toast('Голосовая комната создана — отправь код друзьям', 'ok', 4200);
@@ -296,6 +343,7 @@
 
     /** Зритель: обновление состава комнаты. */
     onParticipants(roster, meta) {
+      this.renderRoomChrome();
       if (!SL.Viewer.active) {
         this.renderParticipants();
         return;
@@ -348,6 +396,18 @@
 
       $('#btn-start-sharing').addEventListener('click', () => SL.Picker.open('new'));
       $('#btn-mic').addEventListener('click', () => this.toggleMic());
+      $('#btn-master-mute').addEventListener('click', () => this.toggleMasterMute());
+      $('#btn-voice-master').addEventListener('click', () => this.toggleMasterMute());
+      $('#btn-voice-leave').addEventListener('click', () => this.leaveRoom());
+      $('#btn-voice-copy').addEventListener('click', async () => {
+        await window.sl.copyText(SL.formatCode(this.currentCode()));
+        SL.toast('Код скопирован', 'ok', 2000);
+      });
+      $('#btn-voice-link').addEventListener('click', async () => {
+        await window.sl.copyText('screenlink://join/' + SL.normalizeCode(this.currentCode()));
+        SL.toast('Ссылка скопирована — отправь её другу', 'ok', 2600);
+      });
+      $('#btn-room-exit').addEventListener('click', () => this.leaveRoom());
 
       $('#btn-switch-source').addEventListener('click', () => SL.Picker.open('switch'));
 
@@ -426,6 +486,7 @@
         icon.appendChild(use);
         stopBtn.append(icon, document.createTextNode(host.sharing ? 'Остановить показ' : 'Выйти'));
       }
+      this.renderRoomChrome();
       this.renderParticipants();
       const preview2 = $('#host-preview');
       if (preview && host.stream && preview.srcObject !== host.stream) {
@@ -950,6 +1011,26 @@
       return { ...res, participants: SL.Host.participants.length };
     },
 
+    async masterMute() {
+      $('#btn-master-mute').click();
+      return {
+        masterMuted: !!(SL.Voice && SL.Voice.masterMuted),
+        micMuted: !!(SL.Voice && SL.Voice.muted),
+        label: ($('#btn-master-mute') || {}).textContent,
+      };
+    },
+
+    async roomUi() {
+      return {
+        voiceRoomVisible: $('#voice-room') ? !$('#voice-room').hidden : null,
+        code: ($('#voice-code') || {}).textContent,
+        buttons: SL.$$('#voice-room .btn').map((b) => b.textContent.trim()),
+        headerExit: $('#btn-room-exit') ? !$('#btn-room-exit').hidden : null,
+        headerBadge: ($('#room-badge') || {}).textContent,
+        participants: SL.$$('#voice-participants .participant-card').length,
+      };
+    },
+
     async micOn() {
       const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
       if (isOwner) await SL.Host.enableMic();
@@ -1059,6 +1140,22 @@
         previewReady: !!$('#host-preview').videoWidth,
         qrRendered: !!qrSvg,
         inviteLink: SL.Host.inviteLink,
+      };
+    },
+
+    async uiVoiceRoom(code) {
+      SL.App.go('watch');
+      const input = $('#join-code');
+      if (input) input.value = SL.formatCode(code);
+      await SL.App.joinFromUi();
+      await new Promise((r) => setTimeout(r, 3000));
+      return {
+        screen: SL.currentScreen,
+        voiceRoomVisible: $('#voice-room') ? !$('#voice-room').hidden : null,
+        code: ($('#voice-code') || {}).textContent,
+        headerExit: $('#btn-room-exit') ? !$('#btn-room-exit').hidden : null,
+        headerBadge: ($('#room-badge') || {}).textContent,
+        buttons: SL.$('#voice-room .btn').map((b) => b.textContent.trim()),
       };
     },
 
