@@ -104,6 +104,21 @@
             компьютерами.
           </p>
 
+          <div class="profile-chip" id="profile-chip" hidden>
+            <span class="participant-avatar" id="profile-avatar">?</span>
+            <span class="profile-name" id="profile-name">Гость</span>
+            <button class="link-btn" id="btn-profile-edit">сменить имя</button>
+          </div>
+
+          <div class="join-hero" id="profile-setup">
+            <div class="join-hero-title">Как тебя зовут?</div>
+            <p class="muted">Имя увидят в комнатах. Аккаунт локальный — без регистрации и паролей.</p>
+            <div class="join-row">
+              <input class="input" id="profile-input" maxlength="24" placeholder="Твоё имя" />
+              <button class="btn btn--discord" id="btn-profile-save">Создать аккаунт</button>
+            </div>
+          </div>
+
           <div class="choices">
             <button class="choice" id="btn-share">
               <span class="choice-ico"><svg class="ic ic--lg"><use href="#i-monitor" /></svg></span>
@@ -123,6 +138,15 @@
               <svg class="ic choice-arrow"><use href="#i-arrow" /></svg>
             </button>
 
+            <button class="choice" id="btn-new-room">
+              <span class="choice-ico choice-ico--voice"><svg class="ic ic--lg"><use href="#i-users" /></svg></span>
+              <span class="choice-body">
+                <span class="choice-title">Создать комнату</span>
+                <span class="choice-desc">С названием и постоянным кодом — можно вернуться позже</span>
+              </span>
+              <svg class="ic choice-arrow"><use href="#i-arrow" /></svg>
+            </button>
+
             <button class="choice" id="btn-voice">
               <span class="choice-ico choice-ico--voice"><svg class="ic ic--lg"><use href="#i-mic" /></svg></span>
               <span class="choice-body">
@@ -131,6 +155,11 @@
               </span>
               <svg class="ic choice-arrow"><use href="#i-arrow" /></svg>
             </button>
+          </div>
+
+          <div class="my-rooms" id="my-rooms" hidden>
+            <div class="room-section-label" style="text-align:left">Мои комнаты</div>
+            <ul class="room-list" id="my-rooms-list"></ul>
           </div>
 
           <div class="hints">
@@ -298,6 +327,7 @@
           </div>
           <input id="join-password" class="input" type="password" autocomplete="off" placeholder="Пароль комнаты (если есть)" maxlength="64" />
           <div class="join-status" id="join-status"></div>
+          <ul class="room-list" id="recent-rooms"></ul>
           <button class="link-btn" id="btn-back-home">← на главный экран</button>
         </div>
 
@@ -516,6 +546,40 @@
         <div class="modal-foot">
           <span class="muted" id="picker-hint">Выбери экран или окно</span>
           <button class="btn btn--primary" id="btn-start-share" disabled>Начать демонстрацию</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- новая комната -->
+    <div class="modal" id="modal-room" hidden>
+      <div class="modal-card" role="dialog" aria-label="Новая комната">
+        <div class="modal-head">
+          <h3>Новая комната</h3>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+        <div class="form">
+          <label class="field">
+            <span class="field-label">Название комнаты</span>
+            <input class="input" id="room-name" maxlength="40" placeholder="Например, Вечерний киносеанс" />
+          </label>
+          <label class="field">
+            <span class="field-label">Пароль (необязательно)</span>
+            <input class="input" id="room-password" type="password" maxlength="64" placeholder="можно оставить пустым" />
+          </label>
+          <label class="check">
+            <input type="checkbox" id="room-approve" />
+            <span>Зал ожидания: пускать только с подтверждения</span>
+          </label>
+          <p class="panel-note">
+            Код комнаты сохранится: сможешь закрыть приложение и позже открыть ту же комнату —
+            старые приглашения продолжат работать.
+          </p>
+        </div>
+        <div class="modal-foot">
+          <span class="muted" id="room-modal-note"></span>
+          <button class="btn btn--discord" id="btn-room-create">Создать</button>
         </div>
       </div>
     </div>

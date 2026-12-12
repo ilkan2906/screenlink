@@ -12,6 +12,9 @@ const DEFAULTS = {
   sounds: false,
   roomPassword: '',
   requireApproval: false,
+  profile: { id: '', name: '', color: '' },
+  myRooms: [],
+  recentRooms: [],
   customBitrateMbps: null,
   signaling: {
     server: 'https://ntfy.sh',

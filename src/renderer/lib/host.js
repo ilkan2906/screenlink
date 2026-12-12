@@ -13,6 +13,7 @@
   let signal = null;
   let stream = null;
   let code = null;
+  let roomName = '';
   let preset = '1080p60';
   let viewers = new Map(); // vid -> { vid, nick, pc, stat, joined, offerSdp, chan, controlAllowed }
   const participants = new Map(); // vid -> { vid, nick } — все в комнате, включая голос-онли
@@ -223,7 +224,7 @@
         t: 'offer',
         to: v.vid,
         sdp: v.offerSdp,
-        host: SL.settings.nickname || 'Хост',
+        host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
         tracks: descriptorList(pc),
         preset,
         system: hasRole('system'),
@@ -431,7 +432,7 @@
                 t: 'offer',
                 to: msg.vid,
                 sdp: existing.offerSdp,
-                host: SL.settings.nickname || 'Хост',
+                host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
                 tracks: descriptorList(existing.pc),
                 preset,
                 system: hasRole('system'),
@@ -757,7 +758,7 @@
   }
 
   function rosterList() {
-    const me = { vid: selfId, nick: SL.settings.nickname || 'Хост', host: true };
+    const me = { vid: selfId, nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост', host: true };
     const others = Array.from(participants.values()).map((p) => ({ vid: p.vid, nick: p.nick, host: false }));
     return [me, ...others];
   }
@@ -776,7 +777,14 @@
       console.warn('[host] voice roster failed', err && err.message);
     }
     signal
-      .send({ t: 'roster', peers, sharing: sources.length > 0, code, host: SL.settings.nickname || 'Хост' })
+      .send({
+        t: 'roster',
+        peers,
+        sharing: sources.length > 0,
+        code,
+        room: { name: roomName },
+        host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
+      })
       .catch(() => {});
   }
 
@@ -797,6 +805,9 @@
     },
     get codeText() {
       return code ? SL.formatCode(code) : '';
+    },
+    get roomName() {
+      return roomName;
     },
     get inviteLink() {
       return code ? `screenlink://join/${SL.normalizeCode(code)}` : '';
@@ -857,6 +868,7 @@
       }
       notify();
 
+      roomName = String(opts.roomName || '').slice(0, 40);
       const forced = opts.code ? SL.normalizeCode(opts.code) : '';
       code = forced.length === 8 ? forced : SL.makeCode();
       try {
@@ -908,7 +920,7 @@
       for (const v of viewers.values()) {
         if (!v.chan || v.chan.readyState !== 'open') continue;
         try {
-          v.chan.send(JSON.stringify({ t: 'shot', data: dataUrl, nick: SL.settings.nickname || 'Хост', at: Date.now() }));
+          v.chan.send(JSON.stringify({ t: 'shot', data: dataUrl, nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост', at: Date.now() }));
           sent += 1;
         } catch {
           /* ignore */
@@ -920,7 +932,7 @@
     /** Реакция (эмодзи), летит всем участникам. */
     async sendReaction(emoji) {
       if (!signal) return false;
-      await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: SL.settings.nickname || 'Хост' });
+      await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
       return true;
     },
 
@@ -929,7 +941,7 @@
       if (!signal) return false;
       const clean = String(text || '').slice(0, 400).trim();
       if (!clean) return false;
-      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: SL.settings.nickname || 'Хост' });
+      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
       return true;
     },
 
@@ -968,7 +980,7 @@
 
       for (const p of participants.values()) await addViewer(p.vid, p.nick);
       try {
-        await signal.send({ t: 'share-start', code, host: SL.settings.nickname || 'Хост' });
+        await signal.send({ t: 'share-start', code, host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
       } catch {
         /* ignore */
       }
@@ -1064,7 +1076,7 @@
         startAdaptive();
         for (const p of participants.values()) await addViewer(p.vid, p.nick);
         try {
-          await signal.send({ t: 'share-start', code, host: SL.settings.nickname || 'Хост' });
+          await signal.send({ t: 'share-start', code, host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
         } catch {
           /* ignore */
         }

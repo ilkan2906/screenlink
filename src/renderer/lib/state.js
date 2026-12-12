@@ -24,6 +24,9 @@
     sounds: false,
     roomPassword: '',
   requireApproval: false,
+  profile: { id: '', name: '', color: '' },
+  myRooms: [],
+  recentRooms: [],
     customBitrateMbps: null,
     signaling: { server: 'https://ntfy.sh' },
   };
@@ -154,6 +157,39 @@
   };
 
   /* ── мелкие утилиты ── */
+
+  /** Цвет аватара из id/имени — стабильный, как в Discord. */
+  SL.avatarColor = (seed) => {
+    const text = String(seed || 'user');
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) % 360;
+    return `hsl(${hash} 62% 52%)`;
+  },
+
+  /** Гарантируем, что у пользователя есть аккаунт (хотя бы имя). */
+  SL.ensureProfile = async () => {
+    const p = { ...(SL.settings.profile || {}) };
+    let changed = false;
+    if (!p.id) {
+      p.id = 'u_' + Math.random().toString(36).slice(2, 10);
+      changed = true;
+    }
+    if (!p.color) {
+      p.color = '';
+      changed = true;
+    }
+    if (changed) {
+      SL.settings.profile = p;
+      try {
+        await window.sl.setSettings({ profile: p });
+      } catch {
+        /* ignore */
+      }
+    }
+    return SL.settings.profile;
+  };
+
+  SL.displayName = () => (SL.settings.profile && SL.settings.profile.name) || SL.settings.nickname || 'Гость';
 
   SL.initials = (name) => {
     const parts = String(name || '').trim().split(/\s+/).filter(Boolean);

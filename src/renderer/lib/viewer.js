@@ -26,6 +26,7 @@
   let controlState = 'none'; // none | requested | allowed | denied
   let roster = [];
   let hostId = null;
+  let roomName = '';
   let roomPassword = '';
   let lastChallenge = null;
   let shareActive = false;
@@ -275,7 +276,7 @@
         .send({
           t: 'hello',
           vid: selfId,
-          nick: String(helloNick || SL.settings.nickname || 'Гость').slice(0, 24),
+          nick: String(helloNick || (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость').slice(0, 24),
         })
         .catch((err) => console.warn('[viewer] hello failed', err && err.message));
     };
@@ -356,6 +357,7 @@
 
     if (msg.t === 'roster') {
       hostId = msg.from || hostId;
+      if (msg.room && msg.room.name) roomName = String(msg.room.name).slice(0, 40);
       roster = Array.isArray(msg.peers) ? msg.peers : [];
       if (SL.debug) SL.log('[viewer] roster', roster.length, 'sharing', !!msg.sharing);
       if (timeoutTimer) {
@@ -455,6 +457,9 @@
     get selfId() {
       return selfId;
     },
+    get roomName() {
+      return roomName;
+    },
     get participants() {
       return roster;
     },
@@ -515,7 +520,7 @@
       if (!signal) return false;
       const clean = String(text || '').slice(0, 400).trim();
       if (!clean) return false;
-      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: SL.settings.nickname || 'Гость' });
+      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость' });
       return true;
     },
 
@@ -536,7 +541,7 @@
     sendShot(dataUrl) {
       if (!chan || chan.readyState !== 'open') return false;
       try {
-        chan.send(JSON.stringify({ t: 'shot', data: dataUrl, nick: SL.settings.nickname || 'Гость', at: Date.now() }));
+        chan.send(JSON.stringify({ t: 'shot', data: dataUrl, nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость', at: Date.now() }));
         return true;
       } catch {
         return false;
@@ -545,7 +550,7 @@
 
     async sendReaction(emoji) {
       if (!signal) return false;
-      await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: SL.settings.nickname || 'Гость' });
+      await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость' });
       return true;
     },
 
@@ -597,6 +602,7 @@
         /* ignore */
       }
       roster = [];
+      roomName = '';
       shareActive = false;
       if (pktTimer) clearTimeout(pktTimer);
       pktTimer = null;

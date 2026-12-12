@@ -108,6 +108,11 @@
         onState: (state) => this.renderControlState(state),
       });
 
+      await SL.ensureProfile();
+      this.renderProfile();
+      this.renderMyRooms();
+      this.renderRecentRooms();
+
       this.renderPresetLabels();
       this.showJoin();
       SL.showScreen('home');
@@ -287,6 +292,23 @@
       $('#btn-share').addEventListener('click', () => SL.Picker.open('new'));
       $('#btn-watch').addEventListener('click', () => this.go('watch'));
       $('#btn-voice').addEventListener('click', () => this.createVoiceRoom());
+      $('#btn-new-room').addEventListener('click', () => this.openRoomModal());
+      $('#btn-room-create').addEventListener('click', () => this.createRoomFromModal());
+      $('#modal-room').addEventListener('click', (e) => {
+        if (e.target === $('#modal-room') || e.target.closest('[data-close]')) $('#modal-room').hidden = true;
+      });
+      $('#btn-profile-save').addEventListener('click', () => this.saveProfile());
+      $('#btn-profile-edit').addEventListener('click', () => {
+        const chip = $('#profile-chip');
+        const setup = $('#profile-setup');
+        if (setup) setup.hidden = false;
+        if (chip) chip.hidden = true;
+        const input = $('#profile-input');
+        if (input) {
+          input.value = SL.displayName();
+          input.focus();
+        }
+      });
     },
 
     /** Код текущей комнаты (хост или зритель). */
@@ -518,6 +540,159 @@
       return SL.Host.selfId || SL.Viewer.selfId || null;
     },
 
+    /* ── аккаунт ── */
+
+    renderProfile() {
+      const name = (SL.settings.profile && SL.settings.profile.name) || '';
+      const chip = $('#profile-chip');
+      const setup = $('#profile-setup');
+      if (chip) chip.hidden = !name;
+      if (setup) setup.hidden = !!name;
+      const av = $('#profile-avatar');
+      const label = $('#profile-name');
+      if (av) {
+        av.textContent = SL.initials(name || 'Гость');
+        av.style.background = SL.avatarColor((SL.settings.profile && SL.settings.profile.id) || name);
+      }
+      if (label) label.textContent = name || 'Гость';
+      const input = $('#profile-input');
+      if (input && !input.value) input.value = name;
+    },
+
+    async saveProfile() {
+      const input = $('#profile-input');
+      const name = String((input && input.value) || '').trim().slice(0, 24);
+      if (!name) {
+        SL.toast('Введи имя', 'warn', 2200);
+        return;
+      }
+      const profile = { ...(SL.settings.profile || {}), name };
+      await SL.saveSettings({ profile, nickname: name });
+      this.renderProfile();
+      SL.toast('Привет, ' + name + '!', 'ok', 2400);
+    },
+
+    /* ── комнаты: создание с названием и постоянным кодом ── */
+
+    openRoomModal(room) {
+      const modal = $('#modal-room');
+      if (!modal) return;
+      $('#room-name').value = room ? room.name || '' : '';
+      $('#room-password').value = room ? room.password || '' : '';
+      $('#room-approve').checked = room ? !!room.requireApproval : !!SL.settings.requireApproval;
+      const note = $('#room-modal-note');
+      if (note) note.textContent = room ? 'комната уже существует, код: ' + SL.formatCode(room.code) : '';
+      modal.dataset.editCode = room ? room.code : '';
+      modal.hidden = false;
+    },
+
+    async createRoomFromModal() {
+      const modal = $('#modal-room');
+      const name = String($('#room-name').value || '').trim().slice(0, 40) || 'Без названия';
+      const password = String($('#room-password').value || '');
+      const requireApproval = $('#room-approve').checked;
+      const existingCode = modal.dataset.editCode || '';
+      const code = existingCode || SL.makeCode();
+
+      const rooms = Array.isArray(SL.settings.myRooms) ? SL.settings.myRooms.slice() : [];
+      const idx = rooms.findIndex((r) => r.code === code);
+      const entry = { code, name, password, requireApproval, createdAt: (rooms[idx] && rooms[idx].createdAt) || Date.now() };
+      if (idx >= 0) rooms[idx] = entry;
+      else rooms.unshift(entry);
+      await SL.saveSettings({ myRooms: rooms.slice(0, 12), roomPassword: password, requireApproval });
+      modal.hidden = true;
+      this.renderMyRooms();
+
+      await this.startNamedRoom(entry);
+    },
+
+    async startNamedRoom(room) {
+      try {
+        await SL.Host.start({
+          voiceOnly: true,
+          code: room.code,
+          roomName: room.name,
+          preset: SL.settings.preset,
+        });
+        this.go('share');
+        this.renderRoomChrome();
+        this.renderHost();
+        SL.toast(`Комната «${room.name}» открыта · код ${SL.formatCode(room.code)}`, 'ok', 4200);
+      } catch (err) {
+        SL.toast('Не удалось открыть комнату: ' + ((err && err.message) || err), 'err', 5000);
+      }
+    },
+
+    renderMyRooms() {
+      const box = $('#my-rooms');
+      const list = $('#my-rooms-list');
+      if (!box || !list) return;
+      const rooms = Array.isArray(SL.settings.myRooms) ? SL.settings.myRooms : [];
+      box.hidden = !rooms.length;
+      list.innerHTML = '';
+      for (const room of rooms) {
+        const li = document.createElement('li');
+        li.className = 'room-item';
+        const title = document.createElement('span');
+        title.className = 'room-item-name';
+        title.textContent = room.name || 'Без названия';
+        const code = document.createElement('span');
+        code.className = 'room-item-code';
+        code.textContent = SL.formatCode(room.code);
+        const open = document.createElement('button');
+        open.className = 'btn btn--tiny btn--discord';
+        open.textContent = 'Открыть';
+        open.addEventListener('click', () => this.startNamedRoom(room));
+        const del = document.createElement('button');
+        del.className = 'btn btn--tiny';
+        del.textContent = 'Удалить';
+        del.addEventListener('click', async () => {
+          const next = rooms.filter((r) => r.code !== room.code);
+          await SL.saveSettings({ myRooms: next });
+          this.renderMyRooms();
+        });
+        li.append(title, code, open, del);
+        list.appendChild(li);
+      }
+    },
+
+    renderRecentRooms() {
+      const list = $('#recent-rooms');
+      if (!list) return;
+      const rooms = Array.isArray(SL.settings.recentRooms) ? SL.settings.recentRooms : [];
+      list.innerHTML = '';
+      for (const room of rooms.slice(0, 6)) {
+        const li = document.createElement('li');
+        li.className = 'room-item';
+        const title = document.createElement('span');
+        title.className = 'room-item-name';
+        title.textContent = room.name || SL.formatCode(room.code);
+        const code = document.createElement('span');
+        code.className = 'room-item-code';
+        code.textContent = SL.formatCode(room.code);
+        const join = document.createElement('button');
+        join.className = 'btn btn--tiny btn--discord';
+        join.textContent = 'Войти';
+        join.addEventListener('click', () => {
+          const input = $('#join-code');
+          if (input) input.value = SL.formatCode(room.code);
+          this.joinFromUi();
+        });
+        li.append(title, code, join);
+        list.appendChild(li);
+      }
+    },
+
+    async rememberRoom(code, name) {
+      if (!code) return;
+      const rooms = (Array.isArray(SL.settings.recentRooms) ? SL.settings.recentRooms : []).filter(
+        (r) => r.code !== code,
+      );
+      rooms.unshift({ code: SL.normalizeCode(code), name: name || '', at: Date.now() });
+      await SL.saveSettings({ recentRooms: rooms.slice(0, 8) });
+      this.renderRecentRooms();
+    },
+
     /** Рендер участников комнаты (с индикаторами речи и громкостью). */
     renderParticipants() {
       const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
@@ -679,6 +854,8 @@
       }
       const room = $('#watch-room');
       if (room) room.hidden = false;
+      const wtitle = $('#watch-title');
+      if (wtitle && SL.Viewer.roomName) wtitle.textContent = SL.Viewer.roomName;
       const hasVideo = SL.Player.videoCount > 0;
       const voice = $('#voice-room');
       if (voice) voice.hidden = hasVideo;
@@ -842,6 +1019,10 @@
       const preview = $('#host-preview');
       if (preview) preview.style.visibility = voiceOnly ? 'hidden' : 'visible';
       if (stageStatus) stageStatus.textContent = voiceOnly ? 'Голосовая комната' : 'Демонстрация идёт';
+      const title = $('#room-title');
+      if (title) title.textContent = host.roomName || (voiceOnly ? 'Голосовая комната' : 'Демонстрация');
+      const badge = $('#room-badge');
+      if (badge && host.roomName) badge.textContent = host.roomName + ' · ' + SL.formatCode(host.code || '');
       const stopBtn = $('#btn-stop-share');
       if (stopBtn) {
         stopBtn.textContent = '';
@@ -1160,7 +1341,8 @@
       try {
         const pw = $('#join-password');
         SL.Viewer.setPassword(pw ? pw.value : '');
-        await SL.Viewer.join(code, SL.settings.nickname);
+        await SL.Viewer.join(code, SL.displayName());
+        await this.rememberRoom(code, '');
         this.onViewerStatus('Подключаемся к потоку…');
       } catch (err) {
         this.onViewerStatus((err && err.message) || String(err), true);
@@ -1515,6 +1697,51 @@
       } catch (e) {
         return { error: String((e && e.message) || e), has: typeof SL.App.toggleMasterMute };
       }
+    },
+
+    async createRoomTest(name) {
+      await SL.loadSettings();
+      $('#btn-new-room').click();
+      $('#room-name').value = name;
+      $('#room-password').value = '';
+      $('#room-approve').checked = false;
+      $('#btn-room-create').click();
+      await new Promise((r) => setTimeout(r, 2500));
+      return {
+        code: SL.Host.code,
+        roomName: SL.Host.roomName,
+        myRooms: (SL.settings.myRooms || []).map((r) => ({ code: r.code, name: r.name })),
+        participants: SL.Host.participants.length,
+      };
+    },
+
+    async roomsState() {
+      return {
+        code: SL.Host.code,
+        roomName: SL.Host.roomName,
+        myRooms: (SL.settings.myRooms || []).map((r) => ({ code: r.code, name: r.name })),
+        recent: (SL.settings.recentRooms || []).map((r) => ({ code: r.code, name: r.name })),
+        participants: SL.Host.participants.length,
+      };
+    },
+
+    async reopenFromMyRooms() {
+      const room = (SL.settings.myRooms || [])[0];
+      if (!room) return { error: 'нет сохранённых комнат' };
+      await SL.App.startNamedRoom(room);
+      await new Promise((r) => setTimeout(r, 2200));
+      return { code: SL.Host.code, roomName: SL.Host.roomName };
+    },
+
+    async rejoinTest(code) {
+      SL.App.leaveRoom();
+      await new Promise((r) => setTimeout(r, 800));
+      await SL.App.go('watch');
+      const input = $('#join-code');
+      if (input) input.value = SL.formatCode(code);
+      await SL.App.joinFromUi();
+      await new Promise((r) => setTimeout(r, 3500));
+      return { active: SL.Viewer.active, participants: SL.Viewer.participants.length };
     },
 
     async setAutoApprove(on) {

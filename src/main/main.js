@@ -30,7 +30,8 @@ const isE2EWeb = argv.includes('--e2e-web');
 const isE2EVoice = argv.includes('--e2e-voice');
 const isSmoke = argv.includes('--smoke');
 const isE2EAuth = argv.includes('--e2e-auth');
-const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth;
+const isE2ERooms = argv.includes('--e2e-rooms');
+const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth || isE2ERooms;
 
 const SRC_TYPES = ['screen', 'window'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -456,6 +457,56 @@ function waitLoaded(win) {
     win.webContents.once('did-fail-load', () => resolve());
     setTimeout(resolve, 8000);
   });
+}
+
+async function runE2ERooms() {
+  const hostWin = createWindow({ show: true, x: 40, y: 20, width: 560, height: 380, title: 'rooms host', query: { debug: '1' } });
+  const guestWin = createWindow({ show: true, x: 620, y: 20, width: 520, height: 360, title: 'rooms guest', query: { debug: '1' } });
+  await Promise.all([waitLoaded(hostWin), waitLoaded(guestWin)]);
+  await sleep(600);
+
+  const js = (win, expr) => win.webContents.executeJavaScript(expr, true).catch((e) => ({ error: String((e && e.message) || e) }));
+  const out = { ok: false };
+  try {
+    out.hostProfile = await js(hostWin, "SL.App.saveProfile ? (document.querySelector('#profile-input').value='Ильназ', SL.App.saveProfile(), 'ok') : 'no'");
+    await sleep(600);
+    out.guestProfile = await js(guestWin, "SL.App.saveProfile ? (document.querySelector('#profile-input').value='Друг', SL.App.saveProfile(), 'ok') : 'no'");
+    await sleep(600);
+
+    out.room = await js(hostWin, `SL.test.createRoomTest('Вечерний киносеанс')`);
+    await sleep(1000);
+    const code = out.room && out.room.code;
+    out.join = await js(guestWin, `SL.test.joinWithPassword(${JSON.stringify(code)}, '')`);
+    await sleep(3000);
+    out.hostAfterJoin = await js(hostWin, 'SL.test.roomsState()');
+    out.guestRoomName = await js(guestWin, 'SL.Viewer.roomName');
+    out.guestNick = await js(guestWin, "Array.from(document.querySelectorAll('#voice-participants .participant-name')).map((e) => e.textContent)");
+
+    out.rejoin = await js(guestWin, `SL.test.rejoinTest(${JSON.stringify(code)})`);
+    await sleep(1000);
+    out.hostAfterRejoin = await js(hostWin, 'SL.test.roomsState()');
+    out.guestRecent = await js(guestWin, "(SL.settings.recentRooms || []).map((r) => r.code)");
+
+    out.closed = await js(hostWin, "SL.Host.stop(), 'closed'");
+    await sleep(800);
+    out.reopened = await js(hostWin, 'SL.test.reopenFromMyRooms()');
+    await sleep(500);
+
+    out.ok = !!(
+      out.room && out.room.roomName === 'Вечерний киносеанс' && out.room.code &&
+      out.join && out.join.active === true &&
+      out.hostAfterJoin && out.hostAfterJoin.participants === 2 &&
+      out.guestRoomName === 'Вечерний киносеанс' &&
+      out.guestNick && out.guestNick.some((n) => n.includes('Друг')) &&
+      out.rejoin && out.rejoin.active === true && out.rejoin.participants === 2 &&
+      out.hostAfterRejoin && out.hostAfterRejoin.participants === 2 &&
+      out.guestRecent && out.guestRecent.includes(code) &&
+      out.reopened && out.reopened.code === code && out.reopened.roomName === 'Вечерний киносеанс'
+    );
+  } catch (err) {
+    out.error = String((err && err.message) || err);
+  }
+  finishTest('e2e-rooms', out);
 }
 
 async function runE2EAuth() {
@@ -1028,6 +1079,11 @@ app.whenReady().then(async () => {
 
   if (isE2EAuth) {
     runE2EAuth();
+    return;
+  }
+
+  if (isE2ERooms) {
+    runE2ERooms();
     return;
   }
 
