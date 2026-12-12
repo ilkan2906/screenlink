@@ -596,6 +596,88 @@
       </div>
     </div>
 
+    <!-- приглашение в комнату -->
+    <div class="modal" id="modal-qr" hidden>
+      <div class="modal-card modal-card--qr" role="dialog" aria-label="Приглашение в комнату">
+        <div class="modal-head">
+          <h3>Пригласить в комнату</h3>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+
+        <div class="invite-body">
+          <div class="invite-code-row">
+            <span class="invite-label">Код комнаты</span>
+            <output class="invite-code" id="qr-code">····-····</output>
+          </div>
+
+          <label class="invite-link-label">Ссылка-приглашение (отправь другу)</label>
+          <div class="invite-link-box">
+            <input class="input invite-link" id="qr-link-input" readonly value="" />
+          </div>
+
+          <div class="invite-actions">
+            <button class="btn btn--tiny" id="btn-copy-qr-code">
+              <svg class="ic"><use href="#i-copy" /></svg>Скопировать код
+            </button>
+            <button class="btn btn--discord" id="btn-copy-qr-link">
+              <svg class="ic"><use href="#i-link" /></svg>Скопировать ссылку
+            </button>
+          </div>
+
+          <div class="invite-qr">
+            <div class="qr-canvas" id="qr-canvas"></div>
+            <p class="panel-note">
+              Друг открывает ссылку — приложение откроется сразу с кодом.<br />
+              Без приложения: пусть откроет веб-версию и введёт код.
+            </p>
+          </div>
+
+          <input type="hidden" id="qr-link" value="" />
+        </div>
+
+        <div class="modal-foot">
+          <span class="muted">Ссылка и код не меняются, пока комната существует</span>
+          <button class="btn btn--primary" data-close>Готово</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- новая комната -->
+    <div class="modal" id="modal-room" hidden>
+      <div class="modal-card" role="dialog" aria-label="Новая комната">
+        <div class="modal-head">
+          <h3>Новая комната</h3>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+        <div class="form">
+          <label class="field">
+            <span class="field-label">Название комнаты</span>
+            <input class="input" id="room-name" maxlength="40" placeholder="Например, Вечерний киносеанс" />
+          </label>
+          <label class="field">
+            <span class="field-label">Пароль (необязательно)</span>
+            <input class="input" id="room-password" type="password" maxlength="64" placeholder="можно оставить пустым" />
+          </label>
+          <label class="check">
+            <input type="checkbox" id="room-approve" />
+            <span>Зал ожидания: пускать только с подтверждения</span>
+          </label>
+          <p class="panel-note">
+            Код комнаты сохранится: сможешь закрыть приложение и позже открыть ту же комнату —
+            старые приглашения продолжат работать.
+          </p>
+        </div>
+        <div class="modal-foot">
+          <span class="muted" id="room-modal-note"></span>
+          <button class="btn btn--discord" id="btn-room-create">Создать</button>
+        </div>
+      </div>
+    </div>
+
     <!-- QR-код приглашения -->
     <div class="modal" id="modal-qr" hidden>
       <div class="modal-card modal-card--qr" role="dialog" aria-label="QR-код приглашения">

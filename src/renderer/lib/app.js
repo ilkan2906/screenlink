@@ -1009,10 +1009,17 @@
         }
       });
 
-      $('#btn-copy-qr-link').addEventListener('click', async () => {
-        await window.sl.copyText(SL.Host.inviteLink);
-        SL.toast('Ссылка скопирована', 'ok', 2000);
+      this.on('#btn-copy-qr-link', 'click', async () => {
+        const link = SL.Host.code ? SL.Host.inviteLink : 'screenlink://join/' + SL.normalizeCode(this.currentCode());
+        await window.sl.copyText(link);
+        SL.toast('Ссылка скопирована: ' + link, 'ok', 3000);
       });
+      this.on('#btn-copy-qr-code', 'click', async () => {
+        const code = this.currentCode();
+        await window.sl.copyText(SL.formatCode(code));
+        SL.toast('Код скопирован: ' + SL.formatCode(code), 'ok', 2600);
+      });
+      this.on('#qr-link-input', 'focus', (e) => e.target.select());
       $('#modal-qr').addEventListener('click', (e) => {
         if (e.target === $('#modal-qr') || e.target.closest('[data-close]')) $('#modal-qr').hidden = true;
       });
@@ -1023,8 +1030,12 @@
       const code = SL.Host.codeText;
       const link = SL.Host.inviteLink;
       if (!code) return;
-      $('#qr-code').textContent = code;
-      $('#qr-link').textContent = link;
+      const codeEl = $('#qr-code');
+      if (codeEl) codeEl.textContent = code;
+      const linkInput = $('#qr-link-input');
+      if (linkInput) linkInput.value = link;
+      const hidden = $('#qr-link');
+      if (hidden) hidden.value = link;
       const holder = $('#qr-canvas');
       holder.innerHTML = '';
       try {
@@ -1863,6 +1874,18 @@
       out.screenAfterCreate = SL.currentScreen;
       out.inviteModalOpen = !$('#modal-qr').hidden;
       out.qrCode = ($('#qr-code') || {}).textContent;
+      out.inviteLinkShown = ($('#qr-link-input') || {}).value;
+
+      // кнопки копирования реально копируют код и ссылку
+      const toasts = [];
+      $('#btn-copy-qr-code').click();
+      await new Promise((r) => setTimeout(r, 250));
+      toasts.push((SL.$('#toasts') && SL.$('#toasts').textContent) || '');
+      $('#btn-copy-qr-link').click();
+      await new Promise((r) => setTimeout(r, 250));
+      toasts.push((SL.$('#toasts') && SL.$('#toasts').textContent) || '');
+      out.toasts = toasts;
+      out.qrRendered = !!$('#qr-canvas').querySelector('svg');
       $('#modal-qr').hidden = true;
 
       // Ушли на главный — виден баннер «ты в комнате» с кодом

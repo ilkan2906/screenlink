@@ -2094,3 +2094,62 @@ select.input:focus option:checked {
 }
 
 .room-item { grid-template-columns: 1fr auto auto auto auto; }
+
+/* приглашение */
+.modal-card { overflow: auto; }
+.modal-card--qr { width: min(520px, 100%); }
+
+.invite-body { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+
+.invite-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+}
+
+.invite-label { font-size: 12.5px; color: var(--muted); }
+
+.invite-code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: #dcd6ff;
+  user-select: text;
+}
+
+.invite-link-label { font-size: 12.5px; color: var(--muted); }
+
+.invite-link-box { display: flex; gap: 8px; }
+
+.invite-link {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  user-select: text;
+  cursor: text;
+}
+
+.invite-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.invite-actions .btn { flex: 1 1 180px; }
+
+.invite-qr { display: flex; gap: 14px; align-items: center; }
+.invite-qr .qr-canvas { width: 140px; height: 140px; padding: 6px; }
+.invite-qr .panel-note { margin: 0; }
+
+/* список комнат — без сжатия кнопок */
+.room-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.room-item-name { flex: 1 1 150px; min-width: 0; font-weight: 600; }
+.room-item-code { flex: 0 0 auto; }
+.room-item .btn { flex: 0 0 auto; }
