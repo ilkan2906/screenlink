@@ -301,6 +301,18 @@
       $('#btn-watch').addEventListener('click', () => this.go('watch'));
       $('#btn-voice').addEventListener('click', () => this.createVoiceRoom());
       $('#btn-new-room').addEventListener('click', () => this.openRoomModal());
+
+      const banner = $('#home-room-banner');
+      if (banner) {
+        $('#home-room-back').addEventListener('click', () => this.go('share'));
+        $('#home-room-invite').addEventListener('click', () => this.openQr());
+        $('#home-room-leave').addEventListener('click', () => this.leaveRoom());
+        $('#home-room-share').addEventListener('click', () => {
+          this.go('share');
+          SL.Picker.open('new');
+        });
+        $('#home-room-invite').addEventListener('click', () => this.openQr());
+      }
       $('#btn-room-create').addEventListener('click', () => this.createRoomFromModal());
       $('#modal-room').addEventListener('click', (e) => {
         if (e.target === $('#modal-room') || e.target.closest('[data-close]')) $('#modal-room').hidden = true;
@@ -339,9 +351,28 @@
       this.go('home');
     },
 
+    /** Баннер на главном экране: «ты в комнате» + код + приглашение. */
+    renderRoomBanner() {
+      const banner = $('#home-room-banner');
+      if (!banner) return;
+      const inRoom = !!(SL.Host.code || SL.Viewer.active);
+      banner.hidden = !inRoom;
+      if (!inRoom) return;
+      const isOwner = !!SL.Host.code;
+      const name = (isOwner ? SL.Host.roomName : SL.Viewer.roomName) || (isOwner ? 'Комната' : 'Голосовая комната');
+      const code = this.currentCode();
+      const title = $('#home-room-title');
+      const codeEl = $('#home-room-code');
+      if (title) title.textContent = 'Ты в комнате «' + name + '»';
+      if (codeEl) codeEl.textContent = code ? SL.formatCode(code) : '';
+      const shareBtn = $('#home-room-share');
+      if (shareBtn) shareBtn.hidden = !isOwner;
+    },
+
     /** Шапка: код комнаты и кнопка «Выйти» — видны в любом режиме комнаты. */
     renderRoomChrome() {
       const inRoom = !!(SL.Host.code || SL.Viewer.active);
+      this.renderRoomBanner();
       const hint = $('#hotkey-hint');
       if (hint) hint.hidden = !inRoom;
       const exit = $('#btn-room-exit');
@@ -625,6 +656,7 @@
         this.go('share');
         this.renderRoomChrome();
         this.renderHost();
+        this.openQr();
         SL.toast(`Комната «${room.name}» открыта · код ${SL.formatCode(room.code)}`, 'ok', 4200);
       } catch (err) {
         SL.toast('Не удалось открыть комнату: ' + ((err && err.message) || err), 'err', 5000);
@@ -659,7 +691,14 @@
           await SL.saveSettings({ myRooms: next });
           this.renderMyRooms();
         });
-        li.append(title, code, open, del);
+        const invite = document.createElement('button');
+        invite.className = 'btn btn--tiny';
+        invite.textContent = 'Пригласить';
+        invite.addEventListener('click', async () => {
+          await window.sl.copyText('screenlink://join/' + SL.normalizeCode(room.code));
+          SL.toast('Ссылка-приглашение скопирована', 'ok', 2600);
+        });
+        li.append(title, code, invite, open, del);
         list.appendChild(li);
       }
     },
@@ -1126,7 +1165,9 @@
         micPill.style.color = host.hasMic ? '#7ef0c0' : '';
       }
 
-      if (!host.sharing && SL.currentScreen === 'share') this.go('home');
+      // Уходим с экрана комнаты только если комната действительно закрыта,
+      // а не просто «пока ничего не демонстрируем».
+      if (!host.code && SL.currentScreen === 'share') this.go('home');
     },
 
     /** Хост: кто-то просит войти в комнату. */
@@ -1815,6 +1856,28 @@
       await tryClick('#chat-send', () => 'нажато');
       await tryClick('#btn-invite', () => 'нажато');
       out.clicks = clicks;
+
+      // Сценарий комнаты: создали → остались в комнате → видно приглашение
+      const created = await SL.test.createRoomTest('Проверка баннера');
+      out.room = created;
+      out.screenAfterCreate = SL.currentScreen;
+      out.inviteModalOpen = !$('#modal-qr').hidden;
+      out.qrCode = ($('#qr-code') || {}).textContent;
+      $('#modal-qr').hidden = true;
+
+      // Ушли на главный — виден баннер «ты в комнате» с кодом
+      SL.App.go('home');
+      await new Promise((r) => setTimeout(r, 200));
+      out.bannerVisible = !$('#home-room-banner').hidden;
+      out.bannerCode = ($('#home-room-code') || {}).textContent;
+      out.bannerTitle = ($('#home-room-title') || {}).textContent;
+
+      // Вернуться в комнату
+      $('#home-room-back').click();
+      await new Promise((r) => setTimeout(r, 200));
+      out.backToRoom = SL.currentScreen;
+
+      SL.App.leaveRoom();
       out.errorsAfter = window.__slErrors.slice(0, 8);
       return out;
     },

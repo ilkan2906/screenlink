@@ -2066,3 +2066,31 @@ select.input:focus option:checked {
 }
 
 #recent-rooms { margin: 12px 0; }
+
+/* «ты в комнате» на главном экране */
+.room-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 720px;
+  margin: 0 auto 18px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(35, 165, 90, 0.45);
+  background: rgba(35, 165, 90, 0.12);
+  text-align: left;
+  flex-wrap: wrap;
+}
+
+.room-banner .dot { background: #23a55a; }
+
+.room-banner-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 160px; }
+
+.room-banner-code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  color: #b9f5dd;
+  letter-spacing: 1.5px;
+}
+
+.room-item { grid-template-columns: 1fr auto auto auto auto; }
