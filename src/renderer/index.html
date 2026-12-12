@@ -567,6 +567,27 @@
       </div>
     </div>
 
+    <!-- логи -->
+    <div class="modal" id="modal-logs" hidden>
+      <div class="modal-card modal-card--wide" role="dialog" aria-label="Логи">
+        <div class="modal-head">
+          <h3>Логи</h3>
+          <button class="btn btn--tiny" id="btn-logs-refresh">Обновить</button>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+        <div class="form">
+          <div class="panel-note" style="user-select:text" id="logs-modal-path"></div>
+          <pre class="logs-view" id="logs-view">Загрузка…</pre>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn--ghost" id="btn-logs-open">Открыть папку</button>
+          <button class="btn btn--discord" id="btn-logs-copy">Скопировать лог</button>
+        </div>
+      </div>
+    </div>
+
     <!-- новая комната -->
     <div class="modal" id="modal-room" hidden>
       <div class="modal-card" role="dialog" aria-label="Новая комната">

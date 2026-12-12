@@ -456,11 +456,19 @@ function registerIpc() {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       if (!fs.existsSync(file)) fs.writeFileSync(file, '', 'utf8');
-      shell.showItemInFolder(file);
-      return { path: file };
     } catch (err) {
       return { error: String((err && err.message) || err), path: file };
     }
+
+    // shell.showItemInFolder в Windows иногда «молчит» — делаем запасной вариант.
+    try {
+      shell.showItemInFolder(file);
+    } catch {
+      /* ignore */
+    }
+    const opened = await shell.openPath(path.dirname(file)).catch((err) => String(err));
+    logLine('main', 'open logs folder', path.dirname(file), opened || 'ok');
+    return { path: file, dir: path.dirname(file), openError: opened || null };
   });
 
   ipcMain.handle('logs:tail', (_e, count) => {

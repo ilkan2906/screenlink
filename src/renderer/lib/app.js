@@ -1614,6 +1614,27 @@
         SL.toast('Настройки сохранены', 'ok', 2000);
       });
 
+      this.on('#btn-open-logs', 'click', () => this.openLogs());
+      this.on('#btn-logs-refresh', 'click', () => this.loadLogs());
+      this.on('#btn-logs-open', 'click', async () => {
+        const res = await window.sl.openLogs();
+        const info = $('#logs-path');
+        if (info && res && res.path) info.textContent = res.path;
+        SL.toast(
+          res && res.openError ? 'Не удалось открыть папку: ' + res.openError : 'Открыл папку с логами',
+          res && res.openError ? 'warn' : 'ok',
+          4000,
+        );
+      });
+      this.on('#btn-logs-copy', 'click', async () => {
+        const text = await window.sl.logsTail(400);
+        await window.sl.copyText(text || '');
+        SL.toast('Логи скопированы в буфер', 'ok', 2600);
+      });
+      this.on('#modal-logs', 'click', (e) => {
+        if (e.target === $('#modal-logs') || e.target.closest('[data-close]')) $('#modal-logs').hidden = true;
+      });
+
       this.on('#btn-check-updates', 'click', async () => {
         const res = await window.sl.checkUpdates();
         if (res.status === 'dev') SL.toast(res.message, 'info', 4200);
@@ -1669,6 +1690,30 @@
       const outs = Array.isArray(SL.settings.outputDeviceIds) ? SL.settings.outputDeviceIds : [];
       if (SL.Voice && SL.Voice.setSinks) SL.Voice.setSinks(outs.filter(Boolean));
       if (SL.Player && SL.Player.setSink) SL.Player.setSink(outs[0] || '');
+    },
+
+    async openLogs() {
+      const modal = $('#modal-logs');
+      if (!modal) return;
+      const settings = $('#modal-settings');
+      if (settings && !settings.hidden) settings.hidden = true;
+      modal.hidden = false;
+      await this.loadLogs();
+    },
+
+    async loadLogs() {
+      const view = $('#logs-view');
+      const pathEl = $('#logs-modal-path');
+      try {
+        const [text, path] = await Promise.all([window.sl.logsTail(300), window.sl.logsPath()]);
+        if (view) {
+          view.textContent = String(text || '').trim() || 'Логов пока нет — зайди в комнату и вернись сюда.';
+          view.scrollTop = view.scrollHeight;
+        }
+        if (pathEl) pathEl.textContent = path || '';
+      } catch (err) {
+        if (view) view.textContent = 'Не удалось прочитать логи: ' + ((err && err.message) || err);
+      }
     },
 
     openSettings() {
@@ -2046,6 +2091,12 @@
       SL.App.openSettings();
       await new Promise((r) => setTimeout(r, 600));
       out.micOptions = $('#set-mic-device') ? $('#set-mic-device').options.length : 0;
+      $('#btn-open-logs').click();
+      await new Promise((r) => setTimeout(r, 700));
+      out.logsModalOpen = !$('#modal-logs').hidden;
+      out.logsTextLen = ($('#logs-view') || {}).textContent ? $('#logs-view').textContent.length : 0;
+      out.logsPathShown = ($('#logs-modal-path') || {}).textContent;
+      $('#modal-logs').hidden = true;
       out.outputOptions = $('#set-outputs') ? $('#set-outputs').options.length : 0;
       out.outputMultiple = $('#set-outputs') ? $('#set-outputs').multiple : null;
       $('#modal-settings').hidden = true;
