@@ -250,6 +250,22 @@
       return;
     }
     tuneWithRetry(pc);
+
+    // Если ответа нет — оффер мог потеряться в сигнализации. Повторяем пару раз.
+    if (v.answerTimer) clearTimeout(v.answerTimer);
+    v.offerTries = renegotiate ? v.offerTries || 0 : 0;
+    v.answerTimer = setTimeout(() => {
+      if (!viewers.has(v.vid)) return;
+      const st = pc.connectionState;
+      if (st === 'connected') return;
+      if (v.offerTries >= 2) {
+        if (SL.log) SL.log('[host] no answer from', v.vid, 'state', st, '— сдаёмся');
+        return;
+      }
+      v.offerTries = (v.offerTries || 0) + 1;
+      if (SL.log) SL.log('[host] no answer from', v.vid, '— повтор оффера', v.offerTries);
+      sendOffer(v, false).catch(() => {});
+    }, 4000);
   }
 
   function attachControlChannel(v, chan) {
@@ -342,6 +358,12 @@
     if (SL.trickle) {
       viewer.untrickle = SL.trickle(pc, (payload) => signal.send({ t: 'ice', to: vid, ...payload }).catch(() => {}));
     }
+    pc.addEventListener('icecandidate', (e) => {
+      const c = e.candidate;
+      if (!c || !SL.log) return;
+      const m = / typ (host|srflx|prflx|relay)/.exec(c.candidate || '');
+      SL.log('[video] peer', vid, 'cand', (m ? m[1] : '?') + ' ' + ((c.candidate || '').split(' ')[4] || ''));
+    });
 
     for (const src of sources) pc.addTrack(src.track, stream);
     preferCodecs(pc);
@@ -499,6 +521,12 @@
       try {
         if (SL.debug) SL.log('[host] answer <-', msg.vid, 'len', (msg.sdp || '').length);
         await viewer.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+        if (viewer.answerTimer) {
+          clearTimeout(viewer.answerTimer);
+          viewer.answerTimer = null;
+        }
+        if (SL.flushIce) SL.flushIce(viewer.pc);
+        if (SL.log) SL.log('[host] answer applied', msg.vid, 'state', viewer.pc.connectionState);
         tuneWithRetry(viewer.pc);
       } catch (err) {
         console.warn('[host] setRemoteDescription failed', err && err.message);
@@ -916,6 +944,62 @@
     get serverUrl() {
       return signal ? signal.server : '';
     },
+    /** Диагностика демонстрации: источник, размер кадра и состояние зрителей. */
+    async shareDiag() {
+      const out = { sources: [], viewers: [] };
+      for (const src of sources) {
+        const t = src.track;
+        let st = {};
+        try {
+          st = t && t.getSettings ? t.getSettings() : {};
+        } catch {
+          st = {};
+        }
+        out.sources.push({
+          role: src.role,
+          label: src.label,
+          kind: src.kind,
+          trackW: st.width || 0,
+          trackH: st.height || 0,
+          dispW: st.displaySurface ? (t.getSettings().width || 0) : st.width || 0,
+          fps: st.frameRate || 0,
+          state: t ? t.readyState : 'none',
+          live: !!t && !t.muted,
+        });
+      }
+      for (const v of viewers.values()) {
+        const info = { vid: v.vid, nick: v.nick, conn: v.pc.connectionState, ice: v.pc.iceConnectionState, bytes: 0, pair: '', frames: 0, res: '' };
+        try {
+          const rep = await v.pc.getStats();
+          const pairs = [];
+          rep.forEach((r) => {
+            if (r.type === 'outbound-rtp' && r.kind === 'video') {
+              info.bytes += r.bytesSent || 0;
+              info.frames += r.framesSent || 0;
+              info.res = (r.frameWidth || 0) + '×' + (r.frameHeight || 0);
+            }
+            if (r.type === 'candidate-pair' && r.state === 'succeeded') pairs.push(r);
+          });
+          const pair = pairs[pairs.length - 1];
+          if (pair) {
+            const l = rep.get(pair.localCandidateId);
+            const r2 = rep.get(pair.remoteCandidateId);
+            info.pair = (l ? l.candidateType : '?') + '/' + (r2 ? r2.candidateType : '?');
+          }
+          // 100.64.0.0/10 — Tailscale / виртуальная сеть: даёт прямой путь без TURN.
+          rep.forEach((r) => {
+            if (r.type === 'local-candidate' && r.address && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(r.address)) {
+              info.virtual = true;
+            }
+          });
+        } catch {
+          /* ignore */
+        }
+        out.viewers.push(info);
+      }
+      return out;
+    },
+
     get signalState() {
       if (!signal) return { online: 0, total: 0, servers: [] };
       const servers = signal.serverStates ? signal.serverStates() : [];

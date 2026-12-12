@@ -1661,6 +1661,8 @@
       this.on('#btn-join', 'click', () => this.joinFromUi());
       this.on('#btn-check-room', 'click', () => this.checkRoom());
       this.on('#btn-voice-diag', 'click', () => this.showVoiceDiag());
+      this.on('#btn-share-diag', 'click', () => this.showShareDiag());
+      this.on('#btn-share-diag-viewer', 'click', () => this.showShareDiag(true));
       this.on('#chan-chat', 'click', () => { const i = $('#chat-input'); if (i) i.focus(); });
       this.on('#chan-voice', 'click', () => this.toggleMic());
       this.on('#chan-invite', 'click', () => { const b = $('#btn-invite'); if (b) b.click(); });
@@ -2599,6 +2601,10 @@
       await SL.saveSettings({ micGain: value });
       if (SL.Noise) SL.Noise.setGain(value);
       return SL.Noise ? SL.Noise.stats() : null;
+    },
+
+    async shareDiagTest() {
+      return SL.Host.shareDiag ? SL.Host.shareDiag() : null;
     },
 
     async voiceDiagTest() {

@@ -918,6 +918,7 @@ async function runE2EVoice() {
     out.share = await js(hostWin, 'SL.test.startSharingInRoom()');
     await sleep(6000);
     out.hostShareUi = await js(hostWin, 'SL.test.hostShareUi()');
+    out.shareDiag = await js(hostWin, 'SL.test.shareDiagTest()');
     await sleep(1500);
     await shot(hostWin, 'voice-host-sharing');
     out.afterShare1 = await js(v1, 'SL.test.roomSnapshot()');
@@ -944,6 +945,8 @@ async function runE2EVoice() {
       out.host && out.host.participants.length === 3 &&
       out.viewer1 && out.viewer1.participants.length === 3 &&
       out.viewer2 && out.viewer2.participants.length === 3 &&
+      out.shareDiag && out.shareDiag.sources.length >= 1 && out.shareDiag.sources.some((s) => s.trackW > 0) &&
+      out.shareDiag.viewers.some((v) => v.conn === 'connected' && v.bytes > 0) &&
       out.voiceDiag && out.voiceDiag.peers.length === 2 && out.voiceDiag.peers.every((p) => p.conn === 'connected' && p.bytesIn > 0 && p.bytesOut > 0) &&
       voiceOk(out.host) && voiceOk(out.viewer1) && voiceOk(out.viewer2) &&
       out.afterShare1 && out.afterShare1.videos >= 1 && out.afterShare1.playerHidden === false &&

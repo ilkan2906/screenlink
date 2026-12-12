@@ -75,7 +75,8 @@
       const c = e.candidate;
       if (!c || !SL.log) return;
       const m = / typ (host|srflx|prflx|relay)/.exec(c.candidate || '');
-      SL.log('[voice] peer', vid, 'cand', m ? m[1] : '?');
+      const addr = (c.candidate || '').split(' ')[4] || '';
+      SL.log('[voice] peer', vid, 'cand', (m ? m[1] : '?') + ' ' + addr);
     };
 
     // Кандидаты отправляем сразу, не дожидаясь полного сбора.

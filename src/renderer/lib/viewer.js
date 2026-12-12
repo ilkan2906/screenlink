@@ -234,6 +234,9 @@
         if (pc.connectionState === 'failed') {
           SL.App.onViewerStatus('Не удалось установить прямое соединение (NAT/фаервол)');
         }
+      if (pc.connectionState === 'connected') {
+          SL.App.hideTurnWarning && SL.App.hideTurnWarning();
+        }
       };
       pc.ontrack = () => scheduleFlush();
       pc.ondatachannel = (event) => {
@@ -245,6 +248,15 @@
         SL.trickle(pc, (payload) => signal.send({ t: 'ice', to: hostId || '', ...payload }).catch(() => {}));
       }
       startStats();
+      // Если за 12 с соединение не встало — это NAT, а не «медленно грузится».
+      setTimeout(() => {
+        if (pc && pc.connectionState !== 'connected') {
+          SL.App.onViewerStatus(
+            'Соединение не устанавливается (NAT). Нужен TURN-сервер или общая сеть (например, Tailscale).',
+          );
+          SL.App.showTurnWarning && SL.App.showTurnWarning();
+        }
+      }, 12000);
     }
 
     if (SL.App && SL.App.onViewerWelcome) SL.App.onViewerWelcome({ host: hostName, audio: hasAudio, mic: hasMic });
