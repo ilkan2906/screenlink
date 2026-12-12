@@ -24,6 +24,8 @@
   let inputQueue = [];
   let chan = null;
   let controlState = 'none'; // none | requested | allowed | denied
+  let roster = [];
+  let shareActive = false;
   let controlUiHooks = null;
 
   const stats = {
@@ -146,7 +148,10 @@
   }
 
   function stopHello() {
-    if (helloTimer) clearInterval(helloTimer);
+    if (helloTimer) {
+      clearInterval(helloTimer);
+      clearTimeout(helloTimer);
+    }
     helloTimer = null;
     if (timeoutTimer) clearTimeout(timeoutTimer);
     timeoutTimer = null;
@@ -229,15 +234,22 @@
 
     if (SL.App && SL.App.onViewerWelcome) SL.App.onViewerWelcome({ host: hostName, audio: hasAudio, mic: hasMic });
 
+    const conn = pc;
     try {
-      await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      await SL.waitIce(pc, 2000);
-      if (SL.debug) SL.log('[viewer] answer ice', pc.iceGatheringState, 'tracks', descriptors.length);
-      await signal.send({ t: 'answer', to: msg.from, vid: selfId, sdp: pc.localDescription.sdp });
+      await conn.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+      if (pc !== conn) return;
+      const answer = await conn.createAnswer();
+      if (pc !== conn) return;
+      await conn.setLocalDescription(answer);
+      if (pc !== conn) return;
+      await SL.waitIce(conn, 2000);
+      if (pc !== conn || !conn.localDescription) return;
+      if (SL.debug) SL.log('[viewer] answer ice', conn.iceGatheringState, 'tracks', descriptors.length);
+      await signal.send({ t: 'answer', to: msg.from, vid: selfId, sdp: conn.localDescription.sdp });
       scheduleFlush();
     } catch (err) {
+      // Соединение могло быть заменено или закрыто во время пересогласования.
+      if (pc !== conn) return;
       console.warn('[viewer] setup failed', err);
       SL.App.onViewerClosed('Не удалось подключиться: ' + ((err && err.message) || err));
     }
@@ -259,15 +271,78 @@
         .catch((err) => console.warn('[viewer] hello failed', err && err.message));
     };
     hello();
-    helloTimer = setInterval(hello, 2500);
+    // Повторяем всё реже, чтобы не упираться в лимит сервера сигнализации.
+    let attempt = 0;
+    const schedule = (ms) => {
+      helloTimer = setTimeout(() => {
+        if (!signal) return;
+        attempt += 1;
+        hello();
+        if (attempt < 8) schedule(Math.min(20000, 1500 * Math.pow(1.8, attempt)));
+      }, ms);
+    };
+    schedule(1500);
     timeoutTimer = setTimeout(() => {
-      if (pc) return;
+      if (pc || roster.length) return;
       SL.App.onViewerClosed('Хост не отвечает: проверь код или попроси друга начать демонстрацию');
     }, 16000);
   }
 
   async function onSignal(msg) {
     if (!msg || !msg.t) return;
+
+    if (msg.t === 'voice-offer' || msg.t === 'voice-answer') {
+      await SL.Voice.handleSignal(msg);
+      return;
+    }
+
+    if (msg.t === 'roster') {
+      roster = Array.isArray(msg.peers) ? msg.peers : [];
+      if (SL.debug) SL.log('[viewer] roster', roster.length, 'sharing', !!msg.sharing);
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      shareActive = !!msg.sharing;
+      try {
+        SL.Voice.setRoster(roster);
+      } catch (err) {
+        console.warn('[viewer] voice roster failed', err && err.message);
+      }
+      if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
+      // Разбор видеосессии — только по явному share-stop, иначе запоздавший
+      // roster может снести только что поднятую демонстрацию.
+      return;
+    }
+
+    if (msg.t === 'share-start') {
+      shareActive = true;
+      if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: true });
+      SL.App.onViewerStatus('Хост начал демонстрацию…');
+      return;
+    }
+
+    if (msg.t === 'share-stop') {
+      shareActive = false;
+      if (SL.debug) SL.log('[viewer] share-stop -> clear', tracks.length);
+      if (pc) {
+        try {
+          pc.close();
+        } catch {
+          /* ignore */
+        }
+        pc = null;
+      }
+      tracks = [];
+      descriptors = [];
+      stopStats();
+      if (SL.App && SL.App.onViewerTracks) SL.App.onViewerTracks([], { hostName, hasAudio: false });
+      if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: false });
+      if (SL.debug) SL.log('[viewer] after clear videos', tracks.length);
+      SL.App.onViewerStatus('Демонстрация остановлена, голос остался включён');
+      return;
+    }
+
     if (msg.t === 'offer') {
       await handleOffer(msg);
       return;
@@ -289,7 +364,7 @@
       SL.App.onViewerStatus('Хост меняет источники, переподключаемся…');
       return;
     }
-    if (msg.t === 'bye') SL.App.onViewerClosed('Хост остановил демонстрацию');
+    if (msg.t === 'bye') SL.App.onViewerClosed('Хост закрыл комнату');
   }
 
   SL.Viewer = {
@@ -306,7 +381,19 @@
       return hasAudio;
     },
     get hasMic() {
-      return hasMic;
+      return !!(SL.Voice && SL.Voice.micOn);
+    },
+    get signalMode() {
+      return signal ? signal.mode : 'off';
+    },
+    get selfId() {
+      return selfId;
+    },
+    get participants() {
+      return roster;
+    },
+    get sharing() {
+      return shareActive;
     },
     get active() {
       return !!signal;
@@ -355,6 +442,19 @@
       sendInputEvents(events);
     },
 
+    async enableMic(deviceId) {
+      await SL.Voice.enableMic(deviceId);
+      if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
+      return true;
+    },
+
+    toggleMic() {
+      if (!SL.Voice.micOn) return this.enableMic();
+      SL.Voice.setMuted(!SL.Voice.muted);
+      if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
+      return SL.Voice.muted;
+    },
+
     async join(rawCode, nick) {
       this.leave();
       const normalized = SL.normalizeCode(rawCode);
@@ -372,6 +472,13 @@
         throw new Error('нет связи с сервером сигнализации: ' + ((err && err.message) || err));
       }
 
+      SL.Voice.init({
+        selfId,
+        send: (m) => signal.send(m),
+        onPeersChanged: () => SL.App && SL.App.onParticipants && SL.App.onParticipants(roster, { sharing: shareActive }),
+        onLevels: () => SL.App && SL.App.onParticipants && SL.App.onParticipants(roster, { sharing: shareActive }),
+      });
+
       startHello(nick);
 
       return { code, selfId };
@@ -380,6 +487,13 @@
     leave() {
       stopStats();
       stopHello();
+      try {
+        if (SL.Voice) SL.Voice.stop();
+      } catch {
+        /* ignore */
+      }
+      roster = [];
+      shareActive = false;
       if (pktTimer) clearTimeout(pktTimer);
       pktTimer = null;
       inputQueue = [];

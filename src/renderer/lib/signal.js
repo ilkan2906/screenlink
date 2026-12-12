@@ -56,6 +56,7 @@
         sendChain: Promise.resolve(),
       };
 
+      if (SL.debug) SL.log('[sig] server', server, 'topic', topic);
       const dbg = (...a) => {
         if (SL.debug) SL.log('[sig]', ...a);
       };
@@ -203,6 +204,7 @@
         for (let attempt = 0; attempt < 3 && !state.closed; attempt++) {
           try {
             await connectWs();
+            state.mode = 'ws';
             dbg('ws open');
             status('online');
             return;
@@ -239,14 +241,40 @@
         status('reconnect');
       }
 
+      let lastPost = 0;
+
       async function post(text) {
+        // ntfy.sh ограничивает частоту: держим минимальный интервал и повторяем на 429.
+        const wait = 120 - (Date.now() - lastPost);
+        if (wait > 0) await sleep(wait);
+        lastPost = Date.now();
         const res = await fetch(`${server}/${topic}`, {
           method: 'POST',
           body: text,
           headers: { 'Content-Type': 'text/plain' },
           cache: 'no-store',
         });
-        if (!res.ok) throw new Error('сигнализация: HTTP ' + res.status);
+        if (!res.ok) {
+          const err = new Error('сигнализация: HTTP ' + res.status);
+          err.status = res.status;
+          throw err;
+        }
+      }
+
+      async function postWithRetry(text) {
+        let delay = 1200;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            await post(text);
+            return;
+          } catch (err) {
+            const status = err && err.status;
+            if (status !== 429 && status !== 503) throw err;
+            await sleep(delay);
+            delay *= 2;
+          }
+        }
+        throw new Error('сигнализация: сервер перегружен (429)');
       }
 
       async function send(obj) {
@@ -256,13 +284,13 @@
         dbg('send', obj.t, 'to', obj.to || '*', 'len', packed.length);
         const task = async () => {
           if (packed.length <= MAX_TEXT) {
-            await post(packed);
+            await postWithRetry(packed);
             return;
           }
           const id = randomId(8);
           const n = Math.ceil(packed.length / MAX_TEXT);
           for (let i = 0; i < n; i++) {
-            await post(JSON.stringify({ k: 'c', id, i, n, d: packed.slice(i * MAX_TEXT, (i + 1) * MAX_TEXT) }));
+            await postWithRetry(JSON.stringify({ k: 'c', id, i, n, d: packed.slice(i * MAX_TEXT, (i + 1) * MAX_TEXT) }));
           }
         };
         const result = state.sendChain.then(task, task);
@@ -276,6 +304,9 @@
         topic,
         server,
         selfId,
+        get mode() {
+          return state.polling ? 'poll' : 'ws';
+        },
         send,
         get online() {
           return !!state.ws && state.ws.readyState === 1;

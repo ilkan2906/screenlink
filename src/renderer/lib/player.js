@@ -342,6 +342,7 @@
     setTracks(tracks, meta = {}) {
       grab();
       st.tracks = Array.isArray(tracks) ? tracks : [];
+      if (SL.debug) SL.log('[player] setTracks', st.tracks.length, 'video', videoTracks().length, st.tracks.map((t) => t.kind).join(','));
 
       const audioTracks = st.tracks.filter((t) => t.kind === 'audio').map((t) => t.track);
       if (el.audio) {

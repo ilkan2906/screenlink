@@ -80,6 +80,11 @@
         this.renderControlState('requested');
       });
 
+      for (const id of ['#btn-mic-watch', '#btn-mic-player']) {
+        const btn = $(id);
+        if (btn) btn.addEventListener('click', () => this.toggleMic());
+      }
+
       $('#btn-leave').addEventListener('click', () => {
         SL.Viewer.leave();
         SL.Player.clear();
@@ -138,15 +143,71 @@
       this.status(text, isError);
     },
 
+    onParticipants(roster) {
+      const hasVideo = SL.Player.videoCount > 0;
+      const voice = $('#voice-room');
+      if (voice) voice.hidden = hasVideo;
+      const player = $('#player');
+      if (player) player.hidden = !hasVideo;
+      $('#join-box').hidden = SL.Viewer.active;
+      this.renderParticipants();
+      this.renderMicButtons();
+    },
+
     onViewerWelcome(data) {
       const name = $('#ov-host-name');
       if (name) name.textContent = (data && data.host) || 'Хост';
+    },
+
+    async toggleMic() {
+      try {
+        await SL.Viewer.toggleMic();
+      } catch (err) {
+        this.status('Микрофон недоступен: ' + ((err && err.message) || err), true);
+      }
+      this.renderParticipants();
+      this.renderMicButtons();
+    },
+
+    renderMicButtons() {
+      const micOn = !!(SL.Voice && SL.Voice.micOn);
+      const muted = !!(SL.Voice && SL.Voice.muted);
+      const label = !micOn ? 'Включить микрофон' : muted ? 'Микрофон выключен' : 'Микрофон включён';
+      for (const id of ['#btn-mic-watch', '#btn-mic-player']) {
+        const btn = $(id);
+        if (!btn) continue;
+        btn.textContent = label;
+      }
+    },
+
+    renderParticipants() {
+      const box = $('#voice-participants');
+      if (!box) return;
+      const roster = SL.Viewer.participants || [];
+      const levels = (SL.Voice && SL.Voice.levels) || {};
+      box.innerHTML = '';
+      for (const person of roster) {
+        const isMe = person.vid === SL.Viewer.selfId;
+        const level = levels[isMe ? 'self' : person.vid] || 0;
+        const card = document.createElement('div');
+        card.className = 'participant-card' + (level > 0.12 ? ' is-speaking' : '');
+        const av = document.createElement('span');
+        av.className = 'participant-avatar' + (level > 0.12 ? ' is-speaking' : '');
+        av.textContent = SL.initials(person.nick);
+        const name = document.createElement('span');
+        name.className = 'participant-name';
+        name.textContent = person.nick + (person.host ? ' · хост' : '') + (isMe ? ' (ты)' : '');
+        card.append(av, name);
+        box.appendChild(card);
+      }
     },
 
     onViewerTracks(tracks, meta) {
       const videos = tracks.filter((t) => t.kind === 'video');
       if (!videos.length) return;
       $('#join-box').hidden = true;
+      const voiceRoom = $('#voice-room');
+      if (voiceRoom) voiceRoom.hidden = true;
       const player = $('#player');
       if (player.hidden) {
         player.hidden = false;
@@ -156,6 +217,8 @@
       const host = $('#ov-host-name');
       if (host) host.textContent = (meta && meta.hostName) || SL.Viewer.hostName || 'Хост';
       SL.Player.setTracks(tracks, meta);
+      const voice = $('#voice-room');
+      if (voice) voice.hidden = true;
       this.renderViewerStats();
     },
 

@@ -15,6 +15,7 @@
   let code = null;
   let preset = '1080p60';
   let viewers = new Map(); // vid -> { vid, nick, pc, stat, joined, offerSdp, chan, controlAllowed }
+  const participants = new Map(); // vid -> { vid, nick } — все в комнате, включая голос-онли
   let sources = [];
   let statsTimer = null;
   let meterTimer = null;
@@ -212,6 +213,7 @@
       return;
     }
     v.offerSdp = pc.localDescription.sdp;
+    v.offerAt = Date.now();
     if (SL.debug) SL.log('[host] offer ->', v.vid, 'tracks', sources.length, 'reneg', !!renegotiate);
     try {
       await signal.send({
@@ -284,6 +286,7 @@
     const viewer = {
       vid,
       nick: String(nick || '').slice(0, 24) || 'Гость',
+      offerAt: 0,
       pc,
       joined: Date.now(),
       stat: freshStat(),
@@ -318,13 +321,23 @@
 
   async function onSignal(msg) {
     if (!msg || !msg.t) return;
+
+    if (msg.t === 'voice-offer' || msg.t === 'voice-answer') {
+      await SL.Voice.handleSignal(msg);
+      return;
+    }
+
     if (msg.t === 'hello') {
+      const nick = String(msg.nick || '').slice(0, 24) || 'Гость';
+      participants.set(msg.vid, { vid: msg.vid, nick });
+      broadcastRoster();
+
       const existing = viewers.get(msg.vid);
       if (existing) {
         const st = existing.pc.connectionState;
-        if (st === 'failed' || st === 'closed') {
-          dropViewer(msg.vid);
-        } else {
+        if (st !== 'failed' && st !== 'closed') {
+          // Повторный hello приходит каждые пару секунд: не пересобираем оффер заново.
+          if (existing.offerSdp && Date.now() - (existing.offerAt || 0) < 3000) return;
           if (existing.offerSdp) {
             try {
               await signal.send({
@@ -335,7 +348,7 @@
                 tracks: descriptorList(existing.pc),
                 preset,
                 system: hasRole('system'),
-                mic: hasRole('mic'),
+                mic: SL.Voice.micOn,
               });
             } catch {
               /* ignore */
@@ -343,8 +356,11 @@
           }
           return;
         }
+        dropViewer(msg.vid);
       }
-      await addViewer(msg.vid, msg.nick);
+
+      // Видео отправляем только когда есть что показывать — комната живёт и без него.
+      if (sources.length) await addViewer(msg.vid, nick);
       return;
     }
 
@@ -362,7 +378,11 @@
       return;
     }
 
-    if (msg.t === 'bye') dropViewer(msg.vid);
+    if (msg.t === 'bye') {
+      participants.delete(msg.vid);
+      dropViewer(msg.vid);
+      broadcastRoster();
+    }
   }
 
   /* ────────────────────────── статистика ────────────────────────── */
@@ -474,19 +494,11 @@
   function startMeters() {
     stopMeters();
     const sysTracks = sources.filter((s) => s.role === 'system').map((s) => s.track);
-    const micTracks = sources.filter((s) => s.role === 'mic').map((s) => s.track);
     if (sysTracks.length) {
       const m = makeMeter(sysTracks, (lvl) => SL.App && SL.App.setAudioLevel && SL.App.setAudioLevel('system', lvl));
       if (m) {
         audioCtx = m.ctx;
         meterTimer = m.timer;
-      }
-    }
-    if (micTracks.length) {
-      const m = makeMeter(micTracks, (lvl) => SL.App && SL.App.setAudioLevel && SL.App.setAudioLevel('mic', lvl));
-      if (m) {
-        micCtx = m.ctx;
-        micMeterTimer = m.timer;
       }
     }
   }
@@ -618,12 +630,6 @@
       list.push({ role: 'camera', label: track.label || 'Камера', track });
     }
 
-    if (opts.mic) {
-      const media = await captureMic(opts.mic.deviceId || null);
-      const track = media.getAudioTracks()[0];
-      list.push({ role: 'mic', label: track.label || 'Микрофон', track });
-    }
-
     if (!list.length) throw new Error('не выбран ни один источник');
     return list;
   }
@@ -638,9 +644,43 @@
     return '';
   }
 
+  /* ──────────────── комната и голос ──────────────── */
+
+  function rosterList() {
+    const me = { vid: selfId, nick: SL.settings.nickname || 'Хост', host: true };
+    const others = Array.from(participants.values()).map((p) => ({ vid: p.vid, nick: p.nick, host: false }));
+    return [me, ...others];
+  }
+
+  let lastRosterJson = '';
+
+  function broadcastRoster(force) {
+    if (!signal) return;
+    const peers = rosterList();
+    const json = JSON.stringify(peers);
+    if (!force && json === lastRosterJson) return;
+    lastRosterJson = json;
+    try {
+      SL.Voice.setRoster(peers);
+    } catch (err) {
+      console.warn('[host] voice roster failed', err && err.message);
+    }
+    signal
+      .send({ t: 'roster', peers, sharing: sources.length > 0, code, host: SL.settings.nickname || 'Хост' })
+      .catch(() => {});
+  }
+
   SL.Host = {
     get sharing() {
-      return !!stream;
+      return sources.length > 0;
+    },
+    /** Комната без демонстрации (только голос). */
+    get voiceOnly() {
+      return !!signal && sources.length === 0;
+    },
+    /** Все в комнате: [{ vid, nick, host }]. */
+    get participants() {
+      return rosterList();
     },
     get code() {
       return code;
@@ -662,16 +702,22 @@
       return preset;
     },
     get hasAudio() {
-      return hasRole('system') || hasRole('mic');
+      return hasRole('system');
     },
     get hasMic() {
-      return hasRole('mic');
+      return !!(SL.Voice && SL.Voice.micOn);
     },
     get stream() {
       return stream;
     },
     get viewers() {
       return Array.from(viewers.values());
+    },
+    get selfId() {
+      return selfId;
+    },
+    get signalMode() {
+      return signal ? signal.mode : 'off';
     },
     get signalOnline() {
       return !!(signal && signal.online);
@@ -687,12 +733,18 @@
     },
 
     async start(opts = {}) {
-      if (stream) this.stop();
+      if (signal) this.stop();
       preset = SL.PRESETS[opts.preset] ? opts.preset : '1080p60';
 
-      sources = await buildSources(opts);
-      stream = new MediaStream(sources.map((s) => s.track));
-      startMeters();
+      const voiceOnly = !!opts.voiceOnly;
+      if (voiceOnly) {
+        sources = [];
+        stream = null;
+      } else {
+        sources = await buildSources(opts);
+        stream = new MediaStream(sources.map((s) => s.track));
+        startMeters();
+      }
       notify();
 
       const forced = opts.code ? SL.normalizeCode(opts.code) : '';
@@ -707,18 +759,104 @@
 
       startStats();
       startAdaptive();
+
+      SL.Voice.init({
+        selfId,
+        send: (m) => signal.send(m),
+        onPeersChanged: () => notify(),
+        onLevels: () => notify(),
+      });
+      broadcastRoster();
+
+      try {
+        window.sl.setShareState(sources.length > 0);
+      } catch {
+        /* ignore */
+      }
+      notify();
+      return { code, codeText: SL.formatCode(code), voiceOnly: sources.length === 0 };
+    },
+
+    /** Включить микрофон в голосовом канале. */
+    async enableMic(deviceId) {
+      await SL.Voice.enableMic(deviceId);
+      notify();
+      return true;
+    },
+
+    toggleMic() {
+      if (!SL.Voice.micOn) return this.enableMic();
+      SL.Voice.setMuted(!SL.Voice.muted);
+      notify();
+      return SL.Voice.muted;
+    },
+
+    /** Начать демонстрацию в уже созданной комнате. */
+    async startSharing(opts = {}) {
+      if (!signal) throw new Error('комната не создана');
+      if (sources.length) return this.applySources(opts);
+
+      sources = await buildSources({ ...opts, preset });
+      stream = new MediaStream(sources.map((s) => s.track));
+      startMeters();
+      startStats();
+      startAdaptive();
+
+      for (const p of participants.values()) await addViewer(p.vid, p.nick);
+      try {
+        await signal.send({ t: 'share-start', code, host: SL.settings.nickname || 'Хост' });
+      } catch {
+        /* ignore */
+      }
       try {
         window.sl.setShareState(true);
       } catch {
         /* ignore */
       }
+      broadcastRoster();
       notify();
       return { code, codeText: SL.formatCode(code) };
     },
 
+    /** Остановить демонстрацию, остаться в голосовой комнате. */
+    async stopSharing() {
+      if (!sources.length) return;
+      for (const v of viewers.values()) {
+        try {
+          v.chan && v.chan.close();
+        } catch {
+          /* ignore */
+        }
+        try {
+          v.pc.close();
+        } catch {
+          /* ignore */
+        }
+        try {
+          await signal.send({ t: 'share-stop', to: v.vid });
+        } catch {
+          /* ignore */
+        }
+      }
+      viewers.clear();
+      if (recorder) this.stopRecording(true);
+      stopAllSources();
+      stopMeters();
+      stopStats();
+      stopAdaptive();
+      try {
+        window.sl.setShareState(false);
+      } catch {
+        /* ignore */
+      }
+      broadcastRoster();
+      notify();
+    },
+
     /** Добавить/убрать источник без полного перезапуска. */
     async applySources(opts = {}) {
-      if (!stream) throw new Error('демонстрация не запущена');
+      if (!signal) throw new Error('комната не создана');
+      if (!sources.length) return this.startSharing(opts);
       const next = await buildSources({ ...opts, preset });
       const sameShape =
         next.length === sources.length && next.every((s, i) => s.role === sources[i].role);
@@ -744,27 +882,36 @@
           tuneWithRetry(v.pc);
         }
       } else {
-        // Меняется состав дорожек: пересогласование вручную ненадёжно,
-        // поэтому пересоздаём соединение — зритель переподключается за 1–2 секунды.
-        for (const v of viewers.values()) {
+        // Меняется состав дорожек: перезапускаем показ целиком — это надёжнее ручного
+        // пересогласования и занимает 1–2 секунды. Голосовая комната не затрагивается.
+        for (const s of old) {
           try {
-            v.chan && v.chan.close();
-          } catch {
-            /* ignore */
-          }
-          try {
-            v.pc.close();
-          } catch {
-            /* ignore */
-          }
-          try {
-            await signal.send({ t: 'restart', to: v.vid });
+            s.track.stop();
           } catch {
             /* ignore */
           }
         }
-        viewers.clear();
+        const keep = sources;
+        await this.stopSharing();
+        sources = keep;
+        stream = new MediaStream(sources.map((s) => s.track));
+        startMeters();
+        startStats();
+        startAdaptive();
+        for (const p of participants.values()) await addViewer(p.vid, p.nick);
+        try {
+          await signal.send({ t: 'share-start', code, host: SL.settings.nickname || 'Хост' });
+        } catch {
+          /* ignore */
+        }
+        try {
+          window.sl.setShareState(true);
+        } catch {
+          /* ignore */
+        }
+        broadcastRoster();
         notify();
+        return { sameShape: false, count: sources.length };
       }
 
       for (const s of old) {
@@ -813,6 +960,12 @@
       stopAdaptive();
       stopMeters();
       stopAllSources();
+      participants.clear();
+      try {
+        SL.Voice.stop();
+      } catch {
+        /* ignore */
+      }
 
       code = null;
       selfId = null;

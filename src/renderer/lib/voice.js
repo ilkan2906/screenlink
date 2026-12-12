@@ -1,0 +1,396 @@
+'use strict';
+/*
+ * Голосовой канал: mesh-аудио между всеми участниками комнаты.
+ *
+ * Каждая пара участников держит отдельное аудио-соединение (Opus, ~32 Кбит/с).
+ * Инициатор оффера выбирается детерминированно (меньший selfId), чтобы не было glare.
+ * Микрофон можно включать/выключать в любой момент — пересогласование не нужно:
+ * дорожка заранее объявлена как sendrecv-трансивер, дальше только replaceTrack.
+ */
+(function () {
+  const SL = window.SL;
+
+  let selfId = null;
+  let send = null;
+  let onPeersChanged = () => {};
+  let onLevels = () => {};
+
+  let micStream = null;
+  let micTrack = null;
+  let micDeviceId = null;
+  let muted = false;
+  let localLevel = 0;
+  let localCtx = null;
+  let localTimer = null;
+
+  const peers = new Map(); // vid -> { vid, pc, audioEl, volume, level, analyser, ctx, timer }
+
+  function makeRemoteEntry(vid, initiate) {
+    const pc = new RTCPeerConnection(SL.pcConfig());
+    const entry = {
+      vid,
+      pc,
+      audioEl: null,
+      volume: 1,
+      level: 0,
+      ctx: null,
+      analyser: null,
+      timer: null,
+      connected: false,
+    };
+
+    // Трансивер добавляет только инициатор; отвечающий получит его из оффера.
+    if (initiate) {
+      pc.addTransceiver('audio', { direction: 'sendrecv' });
+      const sender = pc.getSenders()[0];
+      if (sender && micTrack) sender.replaceTrack(micTrack).catch(() => {});
+    }
+
+    pc.onconnectionstatechange = () => {
+      entry.connected = pc.connectionState === 'connected';
+      notifyPeers();
+    };
+
+    pc.ontrack = (event) => {
+      const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
+      attachAudio(entry, stream);
+    };
+
+    peers.set(vid, entry);
+    return entry;
+  }
+
+  function attachAudio(entry, stream) {
+    if (entry.audioEl) {
+      entry.audioEl.srcObject = stream;
+      return;
+    }
+    const el = document.createElement('audio');
+    el.autoplay = true;
+    el.srcObject = stream;
+    el.volume = entry.volume;
+    el.style.display = 'none';
+    document.body.appendChild(el);
+    el.play().catch(() => {});
+    entry.audioEl = el;
+
+    // Индикатор «говорит» по уровню входящего сигнала.
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.75;
+      src.connect(analyser);
+      entry.ctx = ctx;
+      entry.analyser = analyser;
+      const buf = new Float32Array(analyser.fftSize);
+      entry.timer = setInterval(() => {
+        analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        entry.level = Math.min(1, Math.sqrt(sum / buf.length) * 5);
+        onLevels(levels());
+      }, 120);
+    } catch {
+      /* без индикатора уровня голос всё равно работает */
+    }
+  }
+
+  function closePeer(vid) {
+    const entry = peers.get(vid);
+    if (!entry) return;
+    peers.delete(vid);
+    if (entry.timer) clearInterval(entry.timer);
+    if (entry.ctx) entry.ctx.close().catch(() => {});
+    if (entry.audioEl) {
+      entry.audioEl.srcObject = null;
+      entry.audioEl.remove();
+    }
+    try {
+      entry.pc.close();
+    } catch {
+      /* ignore */
+    }
+    notifyPeers();
+  }
+
+  function notifyPeers() {
+    try {
+      onPeersChanged(peerList());
+    } catch (err) {
+      console.warn('[voice] onPeersChanged failed', err);
+    }
+  }
+
+  function peerList() {
+    return Array.from(peers.values()).map((p) => ({
+      vid: p.vid,
+      connected: p.connected,
+      volume: p.volume,
+      level: p.level,
+    }));
+  }
+
+  function levels() {
+    const map = { self: localLevel };
+    for (const p of peers.values()) map[p.vid] = p.level;
+    return map;
+  }
+
+  async function callPeer(vid) {
+    const entry = peers.get(vid) || makeRemoteEntry(vid, true);
+    if (entry.pc.signalingState !== 'stable') return;
+    try {
+      const offer = await entry.pc.createOffer();
+      await entry.pc.setLocalDescription(offer);
+      await SL.waitIce(entry.pc, 1500);
+      await send({ t: 'voice-offer', to: vid, from: selfId, sdp: entry.pc.localDescription.sdp });
+    } catch (err) {
+      console.warn('[voice] call failed', vid, err && err.message);
+    }
+  }
+
+  async function onSignal(msg) {
+    if (!msg || typeof msg.t !== 'string') return;
+    if (msg.t === 'voice-offer') {
+      const entry = peers.get(msg.from) || makeRemoteEntry(msg.from, false);
+      try {
+        await entry.pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+        // По умолчанию Chromium создаёт для входящего оффера recvonly-трансивер:
+        // без этого ответ не содержит нашего микрофона и собеседник нас не слышит.
+        for (const tx of entry.pc.getTransceivers()) {
+          if (tx.receiver && tx.receiver.track && tx.receiver.track.kind === 'audio') {
+            tx.direction = 'sendrecv';
+          }
+        }
+        if (micTrack) {
+          for (const s of entry.pc.getSenders()) {
+            if (!s.track) await s.replaceTrack(micTrack).catch(() => {});
+          }
+        }
+        const answer = await entry.pc.createAnswer();
+        await entry.pc.setLocalDescription(answer);
+        await SL.waitIce(entry.pc, 1500);
+        await send({ t: 'voice-answer', to: msg.from, from: selfId, sdp: entry.pc.localDescription.sdp });
+      } catch (err) {
+        console.warn('[voice] answer failed', err && err.message);
+      }
+      return;
+    }
+    if (msg.t === 'voice-answer') {
+      const entry = peers.get(msg.from);
+      if (!entry || entry.pc.signalingState !== 'have-local-offer') return;
+      try {
+        await entry.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+      } catch (err) {
+        console.warn('[voice] remote answer failed', err && err.message);
+      }
+    }
+  }
+
+  function startLocalLevel() {
+    if (localTimer) clearInterval(localTimer);
+    if (!micTrack) return;
+    try {
+      localCtx = localCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const src = localCtx.createMediaStreamSource(new MediaStream([micTrack]));
+      const analyser = localCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.75;
+      src.connect(analyser);
+      const buf = new Float32Array(analyser.fftSize);
+      localTimer = setInterval(() => {
+        analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        localLevel = muted ? 0 : Math.min(1, Math.sqrt(sum / buf.length) * 5);
+        onLevels(levels());
+      }, 120);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function stopLocalLevel() {
+    if (localTimer) clearInterval(localTimer);
+    localTimer = null;
+    localLevel = 0;
+  }
+
+  SL.Voice = {
+    init(opts = {}) {
+      selfId = opts.selfId || null;
+      send = typeof opts.send === 'function' ? opts.send : async () => {};
+      onPeersChanged = typeof opts.onPeersChanged === 'function' ? opts.onPeersChanged : () => {};
+      onLevels = typeof opts.onLevels === 'function' ? opts.onLevels : () => {};
+    },
+
+    /** Состав комнаты: инициируем соединения с теми, кто «младше» нас по id. */
+    setRoster(roster) {
+      const list = Array.isArray(roster) ? roster.filter((p) => p && p.vid && p.vid !== selfId) : [];
+      for (const vid of Array.from(peers.keys())) {
+        if (!list.some((p) => p.vid === vid)) closePeer(vid);
+      }
+      for (const peer of list) {
+        if (String(selfId) < String(peer.vid)) {
+          callPeer(peer.vid).catch(() => {});
+        }
+      }
+      notifyPeers();
+    },
+
+    handleSignal(msg) {
+      return onSignal(msg);
+    },
+
+    async enableMic(deviceId) {
+      if (micStream) this.disableMic();
+      micDeviceId = deviceId || null;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+        video: false,
+      });
+      micStream = stream;
+      micTrack = stream.getAudioTracks()[0];
+      if (micTrack) {
+        micTrack.contentHint = 'speech';
+        micTrack.enabled = !muted;
+      }
+      for (const p of peers.values()) {
+        for (const sender of p.pc.getSenders()) {
+          try {
+            await sender.replaceTrack(micTrack);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      startLocalLevel();
+      notifyPeers();
+      return true;
+    },
+
+    disableMic() {
+      if (micTrack) {
+        for (const p of peers.values()) {
+          for (const sender of p.pc.getSenders()) sender.replaceTrack(null).catch(() => {});
+        }
+        try {
+          micTrack.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      micTrack = null;
+      if (micStream) {
+        for (const t of micStream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            /* ignore */
+          }
+        }
+        micStream = null;
+      }
+      stopLocalLevel();
+      muted = false;
+      notifyPeers();
+    },
+
+    get micOn() {
+      return !!micTrack;
+    },
+    get muted() {
+      return muted;
+    },
+    get deviceId() {
+      return micDeviceId;
+    },
+
+    setMuted(value) {
+      muted = !!value;
+      if (micTrack) micTrack.enabled = !muted;
+      if (muted) {
+        localLevel = 0;
+        onLevels(levels());
+      }
+      notifyPeers();
+    },
+
+    toggleMuted() {
+      this.setMuted(!muted);
+      return muted;
+    },
+
+    setPeerVolume(vid, volume) {
+      const entry = peers.get(vid);
+      if (!entry) return;
+      entry.volume = Math.max(0, Math.min(1, Number(volume)));
+      if (entry.audioEl) entry.audioEl.volume = entry.volume;
+      notifyPeers();
+    },
+
+    mutePeer(vid, mute) {
+      this.setPeerVolume(vid, mute ? 0 : 1);
+    },
+
+    get levels() {
+      return levels();
+    },
+    get peers() {
+      return peerList();
+    },
+
+    /** Байты входящего аудио по каждому пиру — для автотестов. */
+    async traffic() {
+      const out = {};
+      for (const [vid, p] of peers) {
+        try {
+          const report = await p.pc.getStats();
+          let bytes = 0;
+          report.forEach((r) => {
+            if (r.type === 'inbound-rtp' && r.kind === 'audio') bytes += r.bytesReceived || 0;
+          });
+          out[vid] = bytes;
+        } catch {
+          out[vid] = 0;
+        }
+      }
+      return out;
+    },
+
+    /** Отдалённые дорожки получают все транзиверы: нужно для тестов. */
+    stats() {
+      return {
+        selfId,
+        mic: !!micTrack,
+        muted,
+        peers: Array.from(peers.values()).map((p) => ({
+          vid: p.vid,
+          state: p.pc.connectionState,
+          audio: !!p.audioEl,
+          volume: p.volume,
+        })),
+      };
+    },
+
+    stop() {
+      for (const vid of Array.from(peers.keys())) closePeer(vid);
+      this.disableMic();
+      stopLocalLevel();
+      if (localCtx) {
+        localCtx.close().catch(() => {});
+        localCtx = null;
+      }
+      selfId = null;
+      send = null;
+    },
+  };
+})();

@@ -400,6 +400,15 @@
     try {
       await SL.saveSettings({ preset: payload.preset, shareAudio: payload.systemAudio });
 
+      if (SL.Host.voiceOnly) {
+        await SL.Host.startSharing(payload);
+        SL.toast('Демонстрация началась', 'ok', 2200);
+        close();
+        SL.showScreen('share');
+        SL.App.renderHost();
+        return;
+      }
+
       if (st.intent === 'switch' && SL.Host.sharing) {
         await SL.Host.applySources(payload);
         SL.toast('Источники обновлены', 'ok', 2200);

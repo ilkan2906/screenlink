@@ -119,6 +119,15 @@
               </span>
               <svg class="ic choice-arrow"><use href="#i-arrow" /></svg>
             </button>
+
+            <button class="choice" id="btn-voice">
+              <span class="choice-ico choice-ico--voice"><svg class="ic ic--lg"><use href="#i-mic" /></svg></span>
+              <span class="choice-body">
+                <span class="choice-title">Голосовая комната</span>
+                <span class="choice-desc">Говорить без демонстрации — экран можно включить позже</span>
+              </span>
+              <svg class="ic choice-arrow"><use href="#i-arrow" /></svg>
+            </button>
           </div>
 
           <div class="hints">
@@ -134,8 +143,15 @@
         <div class="share-layout">
           <div class="stage">
             <video id="host-preview" autoplay muted playsinline></video>
+            <div class="stage-voice" id="stage-voice" hidden>
+              <div class="voice-stage-title">Голосовая комната</div>
+              <p class="muted" id="stage-voice-note">Друзья могут присоединиться по коду и разговаривать. Экран — когда захочешь.</p>
+              <button class="btn btn--primary" id="btn-start-sharing">
+                <svg class="ic"><use href="#i-monitor" /></svg>Показать экран
+              </button>
+            </div>
             <div class="stage-top">
-              <span class="badge badge--live"><span class="dot"></span>Демонстрация идёт</span>
+              <span class="badge badge--live"><span class="dot"></span><span id="stage-status">Демонстрация идёт</span></span>
               <span class="badge" id="rec-badge" hidden><span class="rec-dot"></span><span id="rec-timer">0:00</span></span>
             </div>
             <div class="stage-bottom">
@@ -173,6 +189,16 @@
 
             <div class="panel">
               <div class="panel-head">
+                <span class="panel-label">Голос</span>
+                <button class="btn btn--tiny" id="btn-mic">Включить микрофон</button>
+              </div>
+              <ul class="participants" id="participants">
+                <li class="empty">В комнате только ты</li>
+              </ul>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
                 <span class="panel-label">Источники</span>
                 <span class="pill" id="source-count">0</span>
               </div>
@@ -182,11 +208,6 @@
                   <span class="meter-label">звук</span>
                   <div class="meter"><div class="meter-fill" id="audio-meter"></div></div>
                   <span class="pill" id="audio-state">выкл</span>
-                </div>
-                <div class="meter-row">
-                  <span class="meter-label">микрофон</span>
-                  <div class="meter"><div class="meter-fill meter-fill--mic" id="mic-meter"></div></div>
-                  <span class="pill" id="mic-state">выкл</span>
                 </div>
               </div>
             </div>
@@ -255,6 +276,7 @@
               </button>
               <input type="range" id="vol" min="0" max="100" value="100" class="range" />
               <span class="ov-spacer"></span>
+              <button class="btn btn--tiny" id="btn-mic-player" title="Микрофон">Микрофон</button>
               <button class="icon-btn" id="btn-new-demo" title="Открыть ещё одну демонстрацию в новом окне">
                 <svg class="ic"><use href="#i-monitor" /></svg>
               </button>
@@ -267,6 +289,13 @@
           </div>
 
           <div class="player-msg" id="player-msg" hidden></div>
+        </div>
+
+        <div class="voice-room" id="voice-room" hidden>
+          <h2>Голосовая комната</h2>
+          <p class="muted" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
+          <div class="participants-grid" id="voice-participants"></div>
+          <button class="btn btn--primary" id="btn-mic-watch">Включить микрофон</button>
         </div>
       </section>
     </main>
@@ -455,6 +484,7 @@
     <script src="lib/picker.js"></script>
     <script src="lib/player.js"></script>
     <script src="lib/host.js"></script>
+    <script src="lib/voice.js"></script>
     <script src="lib/viewer.js"></script>
     <script src="lib/app.js"></script>
   </body>

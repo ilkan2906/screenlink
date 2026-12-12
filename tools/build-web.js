@@ -11,7 +11,7 @@ const SRC = path.join(ROOT, 'src', 'renderer', 'lib');
 const WEB = path.join(ROOT, 'web');
 const OUT = path.join(ROOT, 'docs');
 
-const SHARED = ['state.js', 'signal.js', 'player.js', 'viewer.js'];
+const SHARED = ['state.js', 'signal.js', 'player.js', 'voice.js', 'viewer.js'];
 
 function copy(from, to) {
   fs.mkdirSync(path.dirname(to), { recursive: true });

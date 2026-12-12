@@ -29,6 +29,13 @@
   };
   SL.info = { platform: 'win32', version: '1.0.0', audioLoopback: true };
 
+  // Свой сервер сигнализации можно задать ссылкой: ?signal=https://ntfy.example.com
+  // (работает и в приложении, и в веб-версии, где настройки не загружаются с диска).
+  const __forcedServer = new URLSearchParams(location.search).get('signal');
+  if (__forcedServer) {
+    SL.settings.signaling = { ...SL.settings.signaling, server: __forcedServer };
+  }
+
   SL.loadSettings = async () => {
     try {
       const saved = await window.sl.getSettings();
@@ -36,7 +43,11 @@
         ...SL.FALLBACK_SETTINGS,
         ...(saved || {}),
         signaling: { ...SL.FALLBACK_SETTINGS.signaling, ...((saved || {}).signaling || {}) },
+        turn: { ...SL.FALLBACK_SETTINGS.turn, ...((saved || {}).turn || {}) },
       };
+      // Свой сервер сигнализации для тестов и ручного запуска: ?signal=http://127.0.0.1:8080
+      const forcedServer = new URLSearchParams(location.search).get('signal');
+      if (forcedServer) SL.settings.signaling.server = forcedServer;
     } catch (err) {
       console.warn('settings load failed', err);
     }

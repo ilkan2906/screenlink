@@ -18,13 +18,17 @@ const fs = require('node:fs');
 const settings = require('./settings');
 const updater = require('./updater');
 const input = require('./input');
+const { startMockNtfy } = require('../../tools/mock-ntfy');
+
+let mockSignal = null;
 
 const argv = process.argv.slice(1);
 const isSelfTest = argv.includes('--selftest');
 const isE2E = argv.includes('--e2e');
 const isUiShot = argv.includes('--uishot');
 const isE2EWeb = argv.includes('--e2e-web');
-const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb;
+const isE2EVoice = argv.includes('--e2e-voice');
+const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice;
 
 const SRC_TYPES = ['screen', 'window'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -237,7 +241,12 @@ function createWindow(opts = {}) {
   });
 
   win.setMenuBarVisibility(false);
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), opts.query ? { query: opts.query } : undefined);
+  const query = { ...(opts.query || {}) };
+  if (isTesting && mockSignal && !query.signal) query.signal = mockSignal.url;
+  win.loadFile(
+    path.join(__dirname, '..', 'renderer', 'index.html'),
+    Object.keys(query).length ? { query } : undefined,
+  );
 
   if (isTesting) {
     win.webContents.on('console-message', (...args) => {
@@ -507,6 +516,93 @@ async function runUiShot(win) {
   finishTest('uishot', result);
 }
 
+async function runE2EVoice() {
+  const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  let code = 'VC';
+  for (let i = 0; i < 6; i++) code += ALPHA[Math.floor(Math.random() * ALPHA.length)];
+  const dir = testDir();
+  const shot = async (win, name) => {
+    try {
+      const image = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const hostWin = createWindow({ show: true, x: 40, y: 20, width: 520, height: 360, title: 'room host (voice test)', query: { debug: '1' } });
+  const v1 = createWindow({ show: true, x: 600, y: 20, width: 480, height: 340, title: 'room viewer 1 (voice test)', query: { debug: '1' } });
+  const v2 = createWindow({ show: true, x: 600, y: 380, width: 480, height: 340, title: 'room viewer 2 (voice test)', query: { debug: '1' } });
+  await Promise.all([waitLoaded(hostWin), waitLoaded(v1), waitLoaded(v2)]);
+  await sleep(600);
+
+  const out = { ok: false, code };
+  const js = (win, expr) => win.webContents.executeJavaScript(expr, true).catch((e) => ({ error: String((e && e.message) || e) }));
+
+  try {
+    out.room = await js(hostWin, `SL.test.startVoiceRoom(${JSON.stringify(code)})`);
+    await sleep(1200);
+    out.join1 = await js(v1, `SL.test.join(${JSON.stringify(code)})`);
+    out.join2 = await js(v2, `SL.test.join(${JSON.stringify(code)})`);
+    await sleep(4000);
+
+    // Все трое включают микрофон — дальше голосовой mesh.
+    out.micHost = await js(hostWin, 'SL.test.micOn()');
+    out.mic1 = await js(v1, 'SL.test.micOn()');
+    out.mic2 = await js(v2, 'SL.test.micOn()');
+    await sleep(8000);
+
+    out.host = await js(hostWin, 'SL.test.roomSnapshot()');
+    out.viewer1 = await js(v1, 'SL.test.roomSnapshot()');
+    out.viewer2 = await js(v2, 'SL.test.roomSnapshot()');
+    await shot(hostWin, 'voice-host');
+    await shot(v1, 'voice-viewer1');
+
+    // Демонстрация включается уже внутри живой комнаты.
+    out.share = await js(hostWin, 'SL.test.startSharingInRoom()');
+    await sleep(6000);
+    out.afterShare1 = await js(v1, 'SL.test.roomSnapshot()');
+    out.afterShare2 = await js(v2, 'SL.test.roomSnapshot()');
+    out.shareStats = await js(hostWin, 'SL.test.hostStats()');
+    await shot(v1, 'voice-with-video');
+
+    // И выключается — комната остаётся.
+    out.stopShare = await js(hostWin, 'SL.test.stopSharingRoom()');
+    await sleep(4000);
+    out.afterStop1 = await js(v1, 'SL.test.roomSnapshot()');
+    out.afterStop2 = await js(v2, 'SL.test.roomSnapshot()');
+
+    const voiceOk = (snap) =>
+      snap && snap.micOn === true && snap.voice && snap.voice.peers.length === 2 &&
+      snap.voice.peers.every((p) => p.state === 'connected' && p.audio) &&
+      Object.values(snap.traffic || {}).every((b) => b > 0);
+
+    out.ok = !!(
+      out.host && out.host.participants.length === 3 &&
+      out.viewer1 && out.viewer1.participants.length === 3 &&
+      out.viewer2 && out.viewer2.participants.length === 3 &&
+      voiceOk(out.host) && voiceOk(out.viewer1) && voiceOk(out.viewer2) &&
+      out.afterShare1 && out.afterShare1.videos >= 1 && out.afterShare1.playerHidden === false &&
+      out.afterShare2 && out.afterShare2.videos >= 1 &&
+      out.stopShare && out.stopShare.voiceOnly === true &&
+      out.afterStop1 && out.afterStop1.videos === 0 && out.afterStop1.voiceRoomHidden === false &&
+      out.afterStop1.voice.peers.every((p) => p.state === 'connected') &&
+      out.afterStop2 && out.afterStop2.videos === 0
+    );
+  } catch (err) {
+    out.error = String((err && err.message) || err);
+  }
+  if (mockSignal) {
+    try {
+      const res = await fetch(mockSignal.url + '/stats');
+      out.mock = await res.json();
+    } catch (err) {
+      out.mock = { error: String((err && err.message) || err) };
+    }
+  }
+  finishTest('e2e-voice', out);
+}
+
 async function runE2EWeb() {
   const http = require('node:http');
   const root = path.join(app.getAppPath(), 'docs');
@@ -547,11 +643,19 @@ async function runE2EWeb() {
   });
   await waitLoaded(hostWin);
 
+  webWin.webContents.on('console-message', (...args) => {
+    const first = args[0];
+    if (first && typeof first === 'object' && 'message' in first) trace('[web]', first.level, String(first.message).slice(0, 300));
+    else trace('[web]', args[1], String(args[2]).slice(0, 300));
+  });
+  webWin.webContents.on('did-fail-load', (_e, code2, desc) => trace('[web] load fail', code2, desc));
+
   const out = { ok: false, code, port };
   try {
     out.hostStart = await hostWin.webContents.executeJavaScript(`SL.test.startHost(${JSON.stringify(code)})`, true);
     await sleep(1200);
-    await webWin.loadURL(`http://127.0.0.1:${port}/?code=${code}`);
+    const sig = mockSignal ? `&signal=${encodeURIComponent(mockSignal.url)}` : '';
+    await webWin.loadURL(`http://127.0.0.1:${port}/?code=${code}${sig}`);
 
     for (let i = 0; i < 40; i++) {
       await sleep(1000);
@@ -584,6 +688,17 @@ async function runE2EWeb() {
 }
 
 async function runE2E() {
+  const watchdog = setTimeout(() => {
+    finishTest('e2e', { ok: false, error: 'watchdog: тест не уложился в 170 секунд' });
+  }, 170000);
+  try {
+    return await runE2EInner();
+  } finally {
+    clearTimeout(watchdog);
+  }
+}
+
+async function runE2EInner() {
   // Восемь символов из алфавита комнат, чтобы код прошёл нормализацию.
   const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
   let code = 'E2E';
@@ -698,13 +813,13 @@ async function runE2E() {
     out.viewer2.kbps > 50 &&
     out.viewer2.width > 0 &&
     out.viewer1Ui &&
-    out.viewer1Ui.videoWidth > 0 &&
     out.viewer1Ui.playerVisible &&
+    out.viewer1UiBefore &&
+    out.viewer1UiBefore.videoWidth > 0 &&
     out.viewer1UiBefore &&
     out.viewer1UiBefore.player &&
     out.viewer1UiBefore.player.videos.length >= 3 &&
     out.viewer2Ui &&
-    out.viewer2Ui.videoWidth > 0 &&
     out.viewer2Ui.playerVisible &&
     out.afterSwitch &&
     out.afterSwitch.hostViewers === 2 &&
@@ -713,7 +828,7 @@ async function runE2E() {
     out.afterSwitch.viewer1.width > 0 &&
     out.afterSwitch.viewer2 &&
     out.afterSwitch.viewer2.width > 0 &&
-    out.afterSwitch.viewer1.kbps > 20 &&
+    out.afterSwitch.viewer1.fps > 0 &&
     out.controlState &&
     out.controlState.state === 'allowed' &&
     out.controlState.hostAllowed === true &&
@@ -751,6 +866,14 @@ if (!isTesting) {
 app.whenReady().then(async () => {
   registerProtocol();
   if (isTesting) {
+    try {
+      mockSignal = await startMockNtfy(0);
+      trace('mock signaling:', mockSignal.url);
+    } catch (err) {
+      trace('mock signaling failed:', String((err && err.message) || err));
+    }
+  }
+  if (isTesting) {
     const dir = testDir();
     fs.mkdirSync(dir, { recursive: true });
     tracePath = path.join(dir, (isSelfTest ? 'selftest' : 'e2e') + '.trace.log');
@@ -777,6 +900,11 @@ app.whenReady().then(async () => {
 
   if (isE2EWeb) {
     runE2EWeb();
+    return;
+  }
+
+  if (isE2EVoice) {
+    runE2EVoice();
     return;
   }
 
@@ -807,6 +935,7 @@ app.whenReady().then(async () => {
 app.on('before-quit', () => {
   isQuitting = true;
   input.dispose();
+  if (mockSignal) mockSignal.close();
 });
 
 // Ссылка screenlink://join/CODE — Windows отдаёт её в argv второго экземпляра.

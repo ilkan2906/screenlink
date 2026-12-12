@@ -479,3 +479,49 @@ main {
     font-size: 12px;
   }
 }
+
+.participants-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  width: min(560px, 100%);
+}
+
+.participant-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255,255,255,0.09);
+  background: rgba(255,255,255,0.03);
+}
+
+.participant-card.is-speaking { border-color: rgba(47,211,154,0.6); }
+
+.participant-avatar {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: linear-gradient(140deg, rgba(124,92,255,0.5), rgba(62,168,255,0.35));
+  font-weight: 650;
+}
+
+.participant-avatar.is-speaking { box-shadow: 0 0 0 2px rgba(47,211,154,0.85); }
+
+.voice-room {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+  padding: 24px;
+  background: #07090e;
+}
+
+.voice-room h2 { margin: 0; }
