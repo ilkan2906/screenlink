@@ -385,6 +385,9 @@
               <div class="room-section-label">Участники</div>
               <div class="participants-grid" id="voice-participants"></div>
               <p class="panel-note" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
+              <div class="sig-status" id="sig-status-viewer" hidden></div>
+              <button class="link-btn" id="btn-voice-diag-viewer">Диагностика голоса</button>
+              <pre class="voice-diag" id="voice-diag-viewer" hidden></pre>
             </div>
 
             <div class="room-userbar">
@@ -849,22 +852,50 @@
             </div>
           </details>
 
-          <details class="advanced">
-            <summary>TURN-сервер (если друг не подключается)</summary>
+          <details class="advanced" open>
+            <summary>TURN-сервер (нужен, если друг не подключается / нет звука)</summary>
             <div class="form-grid">
               <label class="field field--wide">
+                <span class="field-label">Способ</span>
+                <select class="input select" id="set-turn-provider">
+                  <option value="none">Не использовать</option>
+                  <option value="cloudflare">Cloudflare TURN (бесплатно, 1 ТБ/мес)</option>
+                  <option value="custom">Свой TURN (coturn и т.п.)</option>
+                </select>
+              </label>
+
+              <label class="field field--wide" id="turn-cloudflare-box">
+                <span class="field-label">Cloudflare TURN Key ID</span>
+                <input class="input" id="set-turn-keyid" placeholder="например, 8f9a... " />
+              </label>
+              <label class="field field--wide" id="turn-cloudflare-token-box">
+                <span class="field-label">Cloudflare API Token (права Calls/TURN)</span>
+                <input class="input" id="set-turn-token" type="password" placeholder="не показывается" />
+              </label>
+
+              <label class="field field--wide" id="turn-url-box">
                 <span class="field-label">URL (turn:host:3478?transport=udp,turns:host:5349)</span>
                 <input class="input" id="set-turn-url" placeholder="не задан" />
               </label>
-              <label class="field">
+              <label class="field" id="turn-user-box">
                 <span class="field-label">Логин</span>
                 <input class="input" id="set-turn-user" />
               </label>
-              <label class="field">
+              <label class="field" id="turn-pass-box">
                 <span class="field-label">Пароль</span>
                 <input class="input" id="set-turn-pass" />
               </label>
+
+              <div class="field field--wide">
+                <button class="btn btn--ghost" id="btn-turn-check">Проверить TURN</button>
+                <div class="panel-note" id="turn-status">Не проверялся</div>
+              </div>
             </div>
+            <p class="panel-note">
+              Где взять: Cloudflare Dashboard → Realtime → TURN Keys (бесплатный тариф). Вставь Key ID и API Token —
+              приложение само получит временные ключи. Если TURN не настроен, соединение возможно только при прямой
+              видимости (без строгого NAT/CGNAT).
+            </p>
           </details>
 
           <div class="panel-note" id="logs-path" style="user-select:text"></div>

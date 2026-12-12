@@ -222,7 +222,6 @@
     ];
 
     const turn = SL.settings.turn || {};
-    const freeTurn = SL.settings.freeTurn !== false;
     if (turn.url) {
       iceServers.push({
         urls: String(turn.url)
@@ -234,13 +233,12 @@
       });
     }
 
-    if (!turn.url && freeTurn) {
-      // Бесплатный публичный TURN (openrelay.metered.ca) — спасает при строгом NAT.
-      iceServers.push({
-        urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'],
-        username: 'openrelayproject',
-        credential: 'openrelayproject',
-      });
+    // Публичные бесплатные TURN (openrelay и подобные) больше не работают —
+    // проверено пробником: relay-кандидаты не собираются. Используем только
+    // явно настроенный TURN или кэш Cloudflare.
+    const cache = SL.settings.turnCache;
+    if (turn.provider === 'cloudflare' && cache && Array.isArray(cache.iceServers) && cache.iceServers.length) {
+      for (const srv of cache.iceServers) iceServers.push(srv);
     }
 
     return {
@@ -251,6 +249,73 @@
       iceCandidatePoolSize: 2,
       bundlePolicy: 'max-bundle',
     };
+  };
+
+  /*
+   * Trickle ICE: кандидаты уходят по мере появления. Ждать полного сбора нельзя —
+   * публичные STUN отвечают через 5-10 секунд, и без trickle собеседник получает
+   * SDP только с приватными адресами, из-за чего соединение не устанавливается.
+   */
+  SL.trickle = (pc, sendFn) => {
+    let batch = [];
+    let timer = null;
+    const flush = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (!batch.length) return;
+      const cands = batch;
+      batch = [];
+      try {
+        sendFn({ cands });
+      } catch {
+        /* ignore */
+      }
+    };
+    const onCand = (e) => {
+      if (!e.candidate) {
+        flush();
+        try {
+          sendFn({ end: true });
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      const c = e.candidate;
+      batch.push({ c: c.candidate, m: c.sdpMid, i: c.sdpMLineIndex, u: c.usernameFragment });
+      if (!timer) timer = setTimeout(flush, 250);
+    };
+    pc.addEventListener('icecandidate', onCand);
+    return () => {
+      pc.removeEventListener('icecandidate', onCand);
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+  };
+
+  /** Приём кандидатов: до setRemoteDescription складываем в очередь. */
+  SL.applyIce = (pc, cands) => {
+    if (!Array.isArray(cands) || !cands.length) return;
+    if (!pc.remoteDescription) {
+      pc.__pendingIce = (pc.__pendingIce || []).concat(cands);
+      return;
+    }
+    for (const c of cands) {
+      try {
+        pc.addIceCandidate({ candidate: c.c, sdpMid: c.m, sdpMLineIndex: c.i, usernameFragment: c.u }).catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  /** Разбираем накопленные кандидаты — вызывать сразу после setRemoteDescription. */
+  SL.flushIce = (pc) => {
+    const pending = pc.__pendingIce || [];
+    pc.__pendingIce = [];
+    if (pending.length) SL.applyIce(pc, pending);
   };
 
   SL.waitIce = (pc, timeoutMs = 3000) =>

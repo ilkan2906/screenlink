@@ -120,6 +120,8 @@
       window.sl && SL.Viewer.setControlHooks && null;
       this.applyAudioDevices();
       if (SL.Noise && SL.settings.micGain) SL.Noise.setGain(SL.settings.micGain);
+      // Ключи Cloudflare TURN живут 24 часа — обновляем заранее.
+      this.refreshTurn(false).catch(() => {});
       this.renderProfile();
       this.renderMyRooms();
       this.renderRecentRooms();
@@ -999,7 +1001,7 @@
     /** Зритель: обновление состава комнаты. */
     /** Индикатор сигнализации: сколько серверов на связи + версия собеседника. */
     renderSignalStatus() {
-      const box = $('#sig-status');
+      const box = $('#sig-status') || $('#sig-status-viewer');
       if (!box) return;
       const owner = SL.Host.voiceOnly || SL.Host.sharing;
       const st = owner ? SL.Host.signalState : (SL.Viewer.active ? SL.Viewer.signalState : null);
@@ -1008,6 +1010,13 @@
         return;
       }
       box.hidden = false;
+      const twin = box.id === 'sig-status' ? $('#sig-status-viewer') : $('#sig-status');
+      if (twin) {
+        twin.hidden = false;
+        twin.className = box.className;
+        twin.textContent = box.textContent;
+        twin.title = box.title;
+      }
       const myVer = (SL.info && SL.info.version) || '';
       const peers = (SL.Viewer.active ? SL.Viewer.participants : []) || [];
       const otherVer = (peers.find((p) => p && p.ver && p.ver !== myVer) || {}).ver || '';
@@ -1368,6 +1377,91 @@
     },
 
     /** Кнопка «Проверить связь» на экране входа. */
+    /** Показ полей под выбранный способ TURN. */
+    renderTurnUi() {
+      const turn = SL.settings.turn || {};
+      const provider = (($('#set-turn-provider') || {}).value) || turn.provider || 'none';
+      const cf = provider === 'cloudflare';
+      const custom = provider === 'custom';
+      for (const [id, show] of [
+        ['#turn-cloudflare-box', cf],
+        ['#turn-cloudflare-token-box', cf],
+        ['#turn-url-box', custom],
+        ['#turn-user-box', custom],
+        ['#turn-pass-box', custom],
+      ]) {
+        const el = $(id);
+        if (el) el.hidden = !show;
+      }
+    },
+
+    /** Получить временные ключи Cloudflare TURN и сохранить их. */
+    async refreshTurn(force) {
+      const turn = SL.settings.turn || {};
+      if (turn.provider !== 'cloudflare') return { ok: false, reason: 'не выбран Cloudflare' };
+      if (!turn.keyId || !turn.apiToken) return { ok: false, reason: 'нужны Key ID и API Token' };
+      const cache = SL.settings.turnCache;
+      if (!force && cache && Date.now() - (cache.at || 0) < 6 * 3600 * 1000) return { ok: true, cached: true };
+      if (!window.sl || !window.sl.turnCloudflare) return { ok: false, reason: 'нет доступа к запросу' };
+      const res = await window.sl.turnCloudflare(turn.keyId, turn.apiToken);
+      if (!res || !res.ok) return { ok: false, reason: (res && res.error) || 'ошибка запроса' };
+      await SL.saveSettings({ turnCache: { at: Date.now(), iceServers: res.iceServers } });
+      return { ok: true, count: res.iceServers.length };
+    },
+
+    /** Проверка: собираются ли relay-кандидаты с текущим TURN. */
+    async checkTurn() {
+      const status = $('#turn-status');
+      const setStatus = (text) => {
+        if (status) status.textContent = text;
+      };
+      setStatus('Проверяю…');
+      try {
+        if ((SL.settings.turn || {}).provider === 'cloudflare') {
+          const r = await this.refreshTurn(true);
+          if (!r.ok) {
+            setStatus('Cloudflare: ' + (r.reason || 'ошибка'));
+            return { ok: false, reason: r.reason };
+          }
+        }
+        const config = SL.pcConfig();
+        const turns = (config.iceServers || []).filter((s) => String(s.urls).includes('turn'));
+        if (!turns.length) {
+          setStatus('TURN не настроен — прямое соединение возможно только без строгого NAT');
+          return { ok: false, reason: 'нет TURN' };
+        }
+        const types = await new Promise(async (resolve) => {
+          const pc = new RTCPeerConnection(config);
+          const seen = {};
+          pc.onicecandidate = (e) => {
+            if (!e.candidate) return;
+            const m = / typ (host|srflx|relay)/.exec(e.candidate.candidate || '');
+            if (m) seen[m[1]] = (seen[m[1]] || 0) + 1;
+          };
+          try {
+            pc.createDataChannel('x');
+            await pc.setLocalDescription(await pc.createOffer());
+          } catch {
+            /* ignore */
+          }
+          setTimeout(() => {
+            try { pc.close(); } catch {}
+            resolve(seen);
+          }, 9000);
+        });
+        const ok = (types.relay || 0) > 0;
+        setStatus(
+          ok
+            ? 'TURN работает: relay-кандидатов ' + types.relay + ' ✓ (можно звонить)'
+            : 'TURN не отвечает: relay-кандидатов нет. Проверь ключи/URL.',
+        );
+        return { ok, types };
+      } catch (err) {
+        setStatus('Ошибка проверки: ' + ((err && err.message) || err));
+        return { ok: false, reason: String((err && err.message) || err) };
+      }
+    },
+
     async checkRoom() {
       const code = SL.normalizeCode($('#join-code').value);
       if (code.length !== 8) {
@@ -1449,6 +1543,9 @@
       this.on('#btn-join', 'click', () => this.joinFromUi());
       this.on('#btn-check-room', 'click', () => this.checkRoom());
       this.on('#btn-voice-diag', 'click', () => this.showVoiceDiag());
+      this.on('#btn-voice-diag-viewer', 'click', () => this.showVoiceDiag(true));
+      this.on('#btn-turn-check', 'click', () => this.checkTurn());
+      this.on('#set-turn-provider', 'change', () => this.renderTurnUi());
       this.on('#btn-back-home', 'click', () => this.go('home'));
 
       this.on('#btn-mute', 'click', () => {
@@ -1732,9 +1829,12 @@
           stunUrl: $('#set-stun').value.trim(),
           signaling: { server: $('#set-signal-server').value.trim() || SL.Signal.defaultServer },
           turn: {
-            url: $('#set-turn-url').value.trim(),
-            username: $('#set-turn-user').value.trim(),
-            credential: $('#set-turn-pass').value,
+            provider: ($('#set-turn-provider') || {}).value || 'none',
+            keyId: ($('#set-turn-keyid') || {}).value?.trim() || '',
+            apiToken: ($('#set-turn-token') || {}).value?.trim() || (SL.settings.turn || {}).apiToken || '',
+            url: ($('#set-turn-url') || {}).value?.trim() || '',
+            username: ($('#set-turn-user') || {}).value?.trim() || '',
+            credential: ($('#set-turn-pass') || {}).value || '',
           },
         });
 

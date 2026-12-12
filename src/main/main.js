@@ -486,6 +486,58 @@ function registerIpc() {
 
   ipcMain.handle('logs:path', () => logPath());
 
+  ipcMain.handle('turn:cloudflare', async (_e, keyId, apiToken) => {
+    const id = String(keyId || '').trim();
+    const token = String(apiToken || '').trim();
+    if (!id || !token) return { ok: false, error: 'нужны Key ID и API Token' };
+    try {
+      const https = require('node:https');
+      const body = JSON.stringify({ ttl: 86400 });
+      const result = await new Promise((resolve, reject) => {
+        const req = https.request(
+          {
+            hostname: 'rtc.live.cloudflare.com',
+            path: '/v1/turn/keys/' + encodeURIComponent(id) + '/credentials/generate',
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + token,
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(body),
+            },
+            timeout: 15000,
+          },
+          (res) => {
+            let data = '';
+            res.on('data', (c) => (data += c));
+            res.on('end', () => {
+              let parsed = null;
+              try {
+                parsed = JSON.parse(data);
+              } catch {
+                /* ignore */
+              }
+              resolve({ status: res.statusCode, body: parsed, raw: data.slice(0, 300) });
+            });
+          },
+        );
+        req.on('timeout', () => req.destroy(new Error('таймаут запроса')));
+        req.on('error', reject);
+        req.write(body);
+        req.end();
+      });
+      if (result.status !== 200) {
+        return { ok: false, error: 'Cloudflare вернул ' + result.status + ': ' + (result.raw || '') };
+      }
+      const iceServers = result.body && result.body.iceServers;
+      if (!iceServers) return { ok: false, error: 'в ответе нет iceServers' };
+      const list = Array.isArray(iceServers) ? iceServers : [iceServers];
+      logLine('turn', 'cloudflare ok, servers=' + list.length);
+      return { ok: true, iceServers: list };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
+
   ipcMain.handle('logs:clear', () => {
     try {
       const file = logPath();

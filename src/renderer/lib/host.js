@@ -214,7 +214,7 @@
     try {
       offer = await pc.createOffer(renegotiate ? { iceRestart: false } : undefined);
       await pc.setLocalDescription(offer);
-      await SL.waitIce(pc, 2200);
+      await SL.waitIce(pc, 1200);
     } catch (err) {
       console.warn('[host] offer failed', err);
       dropViewer(v.vid);
@@ -326,6 +326,11 @@
     pc.ondatachannel = (event) => {
       if (event.channel && event.channel.label === 'screenlink-input') attachControlChannel(viewer, event.channel);
     };
+
+    // Trickle ICE: кандидаты отправляем по мере появления.
+    if (SL.trickle) {
+      viewer.untrickle = SL.trickle(pc, (payload) => signal.send({ t: 'ice', to: vid, ...payload }).catch(() => {}));
+    }
 
     for (const src of sources) pc.addTrack(src.track, stream);
     preferCodecs(pc);
@@ -467,6 +472,12 @@
 
       // Видео отправляем только когда есть что показывать — комната живёт и без него.
       if (sources.length) await addViewer(msg.vid, nick);
+      return;
+    }
+
+    if (msg.t === 'ice') {
+      const v = viewers.get(msg.from);
+      if (v) SL.applyIce(v.pc, msg.cands);
       return;
     }
 

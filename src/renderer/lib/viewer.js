@@ -240,6 +240,10 @@
         if (event.channel && event.channel.label === 'screenlink-input') setupChannel(event.channel);
       };
       if (controlUiHooks && controlUiHooks.attach) controlUiHooks.attach(pc);
+      // Trickle ICE в сторону хоста.
+      if (SL.trickle) {
+        SL.trickle(pc, (payload) => signal.send({ t: 'ice', to: hostId || '', ...payload }).catch(() => {}));
+      }
       startStats();
     }
 
@@ -248,12 +252,13 @@
     const conn = pc;
     try {
       await conn.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+      if (SL.flushIce) SL.flushIce(conn);
       if (pc !== conn) return;
       const answer = await conn.createAnswer();
       if (pc !== conn) return;
       await conn.setLocalDescription(answer);
       if (pc !== conn) return;
-      await SL.waitIce(conn, 2000);
+      await SL.waitIce(conn, 1200);
       if (pc !== conn || !conn.localDescription) return;
       if (SL.debug) SL.log('[viewer] answer ice', conn.iceGatheringState, 'tracks', descriptors.length);
       await signal.send({ t: 'answer', to: msg.from, vid: selfId, sdp: conn.localDescription.sdp });
@@ -419,6 +424,11 @@
       if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: false });
       if (SL.debug) SL.log('[viewer] after clear videos', tracks.length);
       SL.App.onViewerStatus('Демонстрация остановлена, голос остался включён');
+      return;
+    }
+
+    if (msg.t === 'ice') {
+      if (pc) SL.applyIce(pc, msg.cands);
       return;
     }
 

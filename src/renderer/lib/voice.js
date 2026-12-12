@@ -53,7 +53,15 @@
       if (SL.log) SL.log('[voice] peer', vid, 'conn=' + pc.connectionState, 'ice=' + pc.iceConnectionState);
       if (pc.connectionState === 'failed') {
         if (SL.log) SL.log('[voice] peer', vid, 'FAILED — нужен TURN');
-        if (SL.App && SL.App.onVoiceFailed) SL.App.onVoiceFailed(vid);
+        // Пробуем перезапустить ICE: иногда помогает при смене сети.
+        entry.restarts = (entry.restarts || 0) + 1;
+        if (entry.restarts <= 2 && String(selfId) < String(vid)) {
+          setTimeout(() => {
+            if (peers.get(vid) !== entry) return;
+            entry.connected = false;
+            callPeer(vid, true).catch(() => {});
+          }, 1200);
+        } else if (SL.App && SL.App.onVoiceFailed) SL.App.onVoiceFailed(vid);
       }
       notifyPeers();
     };
@@ -68,6 +76,11 @@
       const m = / typ (host|srflx|prflx|relay)/.exec(c.candidate || '');
       SL.log('[voice] peer', vid, 'cand', m ? m[1] : '?');
     };
+
+    // Кандидаты отправляем сразу, не дожидаясь полного сбора.
+    if (SL.trickle) {
+      SL.trickle(pc, (payload) => send({ t: 'voice-ice', to: vid, ...payload }));
+    }
 
     pc.ontrack = (event) => {
       const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
@@ -182,13 +195,13 @@
     return map;
   }
 
-  async function callPeer(vid) {
+  async function callPeer(vid, iceRestart) {
     const entry = peers.get(vid) || makeRemoteEntry(vid, true);
     if (entry.pc.signalingState !== 'stable') return;
     try {
-      const offer = await entry.pc.createOffer();
+      const offer = await entry.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
       await entry.pc.setLocalDescription(offer);
-      await SL.waitIce(entry.pc, 4500);
+      await SL.waitIce(entry.pc, 1200);
       await send({ t: 'voice-offer', to: vid, from: selfId, sdp: entry.pc.localDescription.sdp });
     } catch (err) {
       console.warn('[voice] call failed', vid, err && err.message);
@@ -197,10 +210,17 @@
 
   async function onSignal(msg) {
     if (!msg || typeof msg.t !== 'string') return;
+
+    if (msg.t === 'voice-ice') {
+      const entry = peers.get(msg.from);
+      if (entry) SL.applyIce(entry.pc, msg.cands);
+      return;
+    }
     if (msg.t === 'voice-offer') {
       const entry = peers.get(msg.from) || makeRemoteEntry(msg.from, false);
       try {
         await entry.pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+        if (SL.flushIce) SL.flushIce(entry.pc);
         // По умолчанию Chromium создаёт для входящего оффера recvonly-трансивер:
         // без этого ответ не содержит нашего микрофона и собеседник нас не слышит.
         for (const tx of entry.pc.getTransceivers()) {
@@ -215,7 +235,7 @@
         }
         const answer = await entry.pc.createAnswer();
         await entry.pc.setLocalDescription(answer);
-        await SL.waitIce(entry.pc, 4500);
+        await SL.waitIce(entry.pc, 1200);
         await send({ t: 'voice-answer', to: msg.from, from: selfId, sdp: entry.pc.localDescription.sdp });
       } catch (err) {
         console.warn('[voice] answer failed', err && err.message);
@@ -227,6 +247,7 @@
       if (!entry || entry.pc.signalingState !== 'have-local-offer') return;
       try {
         await entry.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+        if (SL.flushIce) SL.flushIce(entry.pc);
       } catch (err) {
         console.warn('[voice] remote answer failed', err && err.message);
       }

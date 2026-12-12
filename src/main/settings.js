@@ -29,6 +29,9 @@ const DEFAULTS = {
   stunUrl: '',
   viewerMuted: false,
   turn: {
+    provider: 'none',
+    keyId: '',
+    apiToken: '',
     url: '',
     username: '',
     credential: '',
