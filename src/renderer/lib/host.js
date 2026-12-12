@@ -23,6 +23,7 @@
   let lastSentState = '';
   const peerVersions = new Map(); // vid -> версия приложения
   let sources = [];
+  let shareEpoch = 0; // растёт при каждой смене состава источников
   let statsTimer = null;
   let meterTimer = null;
   let micMeterTimer = null;
@@ -206,10 +207,12 @@
     return list;
   }
 
-  function dropViewer(vid) {
-    if (SL.log) SL.log('[host] drop viewer', vid);
+  function dropViewer(vid, fromPc) {
     const v = viewers.get(vid);
     if (!v) return;
+    // Игнорируем события от старого (уже заменённого) соединения.
+    if (fromPc && v.pc !== fromPc) return;
+    if (SL.log) SL.log('[host] drop viewer', vid);
     viewers.delete(vid);
     try {
       v.pc.close();
@@ -239,6 +242,7 @@
         t: 'offer',
         to: v.vid,
         sdp: v.offerSdp,
+        epoch: shareEpoch,
         host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
         tracks: descriptorList(pc),
         preset,
@@ -347,7 +351,7 @@
 
     pc.onconnectionstatechange = () => {
       viewer.stat.state = pc.connectionState;
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') dropViewer(vid);
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') dropViewer(vid, pc);
       notify();
     };
     pc.ondatachannel = (event) => {
@@ -501,6 +505,11 @@
               /* ignore */
             }
           }
+          return;
+        }
+        const fresh = viewers.get(msg.vid);
+        if (fresh && Date.now() - (fresh.joined || 0) < 8000) {
+          if (SL.log) SL.log('[host] hello повторно от', msg.vid, '— соединение уже есть, игнорирую');
           return;
         }
         dropViewer(msg.vid);
@@ -1266,8 +1275,8 @@
           tuneWithRetry(v.pc);
         }
       } else {
-        // Меняется состав дорожек: перезапускаем показ целиком — это надёжнее ручного
-        // пересогласования и занимает 1–2 секунды. Голосовая комната не затрагивается.
+        // Меняется состав дорожек (камера, второй экран): пересоздаём ТОЛЬКО видео-
+        // соединения. Комнату и голос не трогаем, зрителей не выкидываем.
         for (const s of old) {
           try {
             s.track.stop();
@@ -1275,16 +1284,28 @@
             /* ignore */
           }
         }
-        const keep = sources;
-        await this.stopSharing();
-        sources = keep;
-        stream = new MediaStream(sources.map((s) => s.track));
+        shareEpoch += 1;
+        // 1) просим зрителей закрыть свои старые соединения (без bye!)
+        try {
+          await signal.send({ t: 'restart', epoch: shareEpoch });
+        } catch {
+          /* ignore */
+        }
+        // 2) закрываем наши
+        for (const vid of Array.from(viewers.keys())) dropViewer(vid);
+        // 3) даём зрителям время на закрытие, затем собираем заново
+        await new Promise((r) => setTimeout(r, 400));
         startMeters();
         startStats();
         startAdaptive();
         for (const p of participants.values()) await addViewer(p.vid, p.nick);
         try {
-          await signal.send({ t: 'share-start', code, host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
+          await signal.send({
+            t: 'share-start',
+            epoch: shareEpoch,
+            code,
+            host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
+          });
         } catch {
           /* ignore */
         }

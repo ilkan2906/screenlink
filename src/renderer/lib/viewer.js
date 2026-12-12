@@ -26,6 +26,7 @@
   let controlState = 'none'; // none | requested | allowed | denied
   let roster = [];
   let hostId = null;
+  let shareEpoch = -1;
   let roomName = '';
   let roomPassword = '';
   let lastSentState = '';
@@ -217,6 +218,21 @@
   /* ── сигнализация ── */
 
   async function handleOffer(msg) {
+    // Новое поколение демонстрации: старые соединения закрываем сразу.
+    if (typeof msg.epoch === 'number' && msg.epoch !== shareEpoch) {
+      shareEpoch = msg.epoch;
+      if (pc) {
+        try {
+          pc.close();
+        } catch {
+          /* ignore */
+        }
+        pc = null;
+      }
+      tracks = [];
+      descriptors = [];
+      if (SL.log) SL.log('[viewer] new share epoch', shareEpoch);
+    }
     hostId = msg.from || hostId;
     descriptors = Array.isArray(msg.tracks) ? msg.tracks : [];
     hostName = msg.host || 'Хост';
@@ -465,7 +481,8 @@
       tracks = [];
       descriptors = [];
       if (SL.App && SL.App.onViewerTracks) SL.App.onViewerTracks([], { hostName, hasAudio: false, hasMic: false });
-      startHello();
+      // hello здесь НЕ отправляем: повторный hello заставляет хоста пересоздать
+      // соединение, из-за чего зритель «выпадал» из комнаты при смене источников.
       SL.App.onViewerStatus('Хост меняет источники, переподключаемся…');
       return;
     }

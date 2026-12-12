@@ -464,13 +464,18 @@ function registerIpc() {
       return { error: String((err && err.message) || err), path: file };
     }
 
-    // shell.showItemInFolder в Windows иногда «молчит» — делаем запасной вариант.
+    // Открываем ОДИН проводник: showItemInFolder сам открывает папку и выделяет файл.
+    // Раньше дополнительно вызывался openPath — из-за этого открывалось два окна.
+    let opened = '';
     try {
       shell.showItemInFolder(file);
-    } catch {
-      /* ignore */
+    } catch (err) {
+      opened = String((err && err.message) || err);
     }
-    const opened = await shell.openPath(path.dirname(file)).catch((err) => String(err));
+    if (opened) {
+      const fallback = await shell.openPath(path.dirname(file)).catch((err) => String(err));
+      opened = fallback || '';
+    }
     logLine('main', 'open logs folder', path.dirname(file), opened || 'ok');
     return { path: file, dir: path.dirname(file), openError: opened || null };
   });

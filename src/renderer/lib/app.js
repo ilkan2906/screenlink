@@ -385,6 +385,7 @@
       if (SL.Viewer.active) SL.Viewer.leave();
       SL.Player.clear();
       knownPeers = new Map();
+      this._autoMicDone = false;
       this.renderChat();
       const voice = $('#voice-room');
       if (voice) voice.hidden = true;
@@ -448,9 +449,27 @@
       this.renderRail();
       this.syncChannelState();
       this.loadRoomChat();
+      if (inRoom) this.autoEnableMic();
     },
 
     /** Активность голосового канала в списке каналов. */
+    /** Включить микрофон при входе в комнату (если так настроено). */
+    async autoEnableMic() {
+      if (SL.settings.autoMic === false) return;
+      if (this._autoMicDone) return;
+      if (!SL.Voice || SL.Voice.micOn) return;
+      this._autoMicDone = true;
+      try {
+        const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
+        if (!isOwner && !SL.Viewer.active) return;
+        if (isOwner) await SL.Host.enableMic(SL.settings.micDeviceId || undefined);
+        else await SL.Viewer.enableMic(SL.settings.micDeviceId || undefined);
+        if (SL.log) SL.log('[app] microphone auto-enabled');
+      } catch (err) {
+        if (SL.log) SL.log('[app] auto mic failed', String((err && err.message) || err));
+      }
+    },
+
     syncChannelState() {
       const micOn = !!(SL.Voice && SL.Voice.micOn && !SL.Voice.muted);
       for (const id of ['#chan-voice', '#chan-voice-watch']) {
@@ -1972,6 +1991,7 @@
           customBitrateMbps: bitrate,
           closeToTray: $('#set-tray').checked,
           forceRelay: $('#set-relay').checked,
+          autoMic: !!($('#set-automic') || {}).checked,
           stunUrl: $('#set-stun').value.trim(),
           signaling: { server: $('#set-signal-server').value.trim() || SL.Signal.defaultServer },
           turn: {

@@ -26,6 +26,7 @@
     noiseLevel: 'medium',
   micDeviceId: '',
   micGain: 1,
+    autoMic: true,
   outputDeviceIds: [],
     pttEnabled: true,
     sounds: false,
