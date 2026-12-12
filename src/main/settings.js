@@ -20,6 +20,7 @@ const DEFAULTS = {
   customBitrateMbps: null,
   signaling: {
     server: 'https://ntfy.sh',
+    mirrors: ['https://ntfy.envs.net', 'https://ntfy.adminforge.de', 'https://ntfy.hostux.net'],
   },
   closeToTray: true,
   autostart: false,

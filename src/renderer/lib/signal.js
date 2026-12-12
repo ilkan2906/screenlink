@@ -2,16 +2,20 @@
 /*
  * Signal — канал сигнализации для WebRTC без своего сервера.
  *
- * Транспорт: ntfy (https://ntfy.sh) — публичный pub/sub по HTTP + WebSocket.
- * Аккаунт не нужен, сервер можно заменить своим (свой ntfy) в настройках.
- * Топик выводится из кода комнаты через SHA-256, поэтому по имени топика
- * нельзя узнать код. Полезная нагрузка — сжатый JSON (gzip + base64).
+ * Транспорт: публичные ntfy-серверы (HTTP + WebSocket). Аккаунт не нужен.
+ * Работаем СРАЗУ С НЕСКОЛЬКИМИ серверами: публикуем на все, слушаем все,
+ * дубликаты отсекаем по id сообщения. Если один сервер ограничил запросы (429)
+ * или недоступен — остальные продолжают работать, комната не ломается.
+ *
+ * Топик выводится из кода комнаты через SHA-256, полезная нагрузка сжимается
+ * (gzip + base64) и при необходимости режется на части.
  */
 (function () {
   const SL = window.SL;
 
   const DEFAULT_SERVER = 'https://ntfy.sh';
-  const MAX_TEXT = 3400; // ntfy.sh обрезает сообщения больше ~4 КБ
+  const DEFAULT_MIRRORS = ['https://ntfy.envs.net', 'https://ntfy.adminforge.de', 'https://ntfy.hostux.net'];
+  const MAX_TEXT = 3400; // ntfy режет сообщения больше ~4 КБ
   const WS_TIMEOUT = 9000;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const randomId = (n = 8) =>
@@ -24,6 +28,14 @@
     return s.replace(/\/+$/, '');
   }
 
+  function serverList() {
+    const cfg = SL.settings.signaling || {};
+    const primary = normalizeServer(cfg.server);
+    const mirrors = Array.isArray(cfg.mirrors) ? cfg.mirrors : DEFAULT_MIRRORS;
+    const all = [primary, ...mirrors.map(normalizeServer)].filter(Boolean);
+    return Array.from(new Set(all));
+  }
+
   /** Топик ntfy: sha256(код) — имя топика не выдаёт код. */
   async function topicFor(code) {
     const data = new TextEncoder().encode('screenlink/v1|' + SL.normalizeCode(code));
@@ -34,43 +46,43 @@
 
   SL.Signal = {
     defaultServer: DEFAULT_SERVER,
+    defaultMirrors: DEFAULT_MIRRORS,
 
     /**
      * @param {{code:string, role:'host'|'viewer', onMessage:Function, onStatus?:Function, selfId?:string}} opts
      */
     async open(opts) {
-      const server = normalizeServer((SL.settings.signaling || {}).server);
+      const servers = serverList();
       const topic = await topicFor(opts.code);
       const selfId = opts.selfId || (opts.role === 'host' ? 'h' : 'v') + randomId(10);
       const status = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
 
       const state = {
         closed: false,
-        ws: null,
         chunks: new Map(),
         seen: new Set(),
-        polling: false,
-        since: Math.floor(Date.now() / 1000) - 1,
         reconnectTimer: null,
-        attempts: 0,
         sendChain: Promise.resolve(),
+        conns: new Map(), // server -> { ws, polling, attempts, since }
       };
 
-      if (SL.debug) SL.log('[sig] server', server, 'topic', topic);
-      const dbg = (...a) => {
-        if (SL.debug) SL.log('[sig]', ...a);
+      const connOf = (server) => {
+        if (!state.conns.has(server)) {
+          state.conns.set(server, { ws: null, polling: false, attempts: 0, since: Math.floor(Date.now() / 1000) - 1 });
+        }
+        return state.conns.get(server);
       };
+
+      /* ────────── приём ────────── */
 
       function dispatch(msg) {
         if (!msg || typeof msg !== 'object') return;
         if (msg.from === selfId) return;
         if (msg.to && msg.to !== selfId) return;
-        if (SL.log) SL.log('[sig] recv', msg.t, 'from', msg.from, '->', msg.to || '*');
-        dbg('recv', msg.t, msg.from, '->', msg.to || '*', msg.sdp ? msg.sdp.length : '');
         if (msg.id) {
           if (state.seen.has(msg.id)) return;
           state.seen.add(msg.id);
-          if (state.seen.size > 800) state.seen.clear();
+          if (state.seen.size > 1200) state.seen.clear();
         }
         try {
           opts.onMessage(msg);
@@ -82,7 +94,6 @@
       async function handleText(text) {
         if (!text || typeof text !== 'string') return;
         if (text.charCodeAt(0) === 123) {
-          // '{' — служебный конверт (фрагмент большого сообщения)
           let env;
           try {
             env = JSON.parse(text);
@@ -90,10 +101,8 @@
             return;
           }
           if (env && env.k === 'c' && Number.isInteger(env.n) && Number.isInteger(env.i)) {
-            // fill(null): иначе every() пропускает дырки в разреженном массиве.
             const entry =
-              state.chunks.get(env.id) ||
-              { parts: new Array(env.n).fill(null), n: env.n, t: Date.now() };
+              state.chunks.get(env.id) || { parts: new Array(env.n).fill(null), n: env.n, t: Date.now() };
             entry.parts[env.i] = env.d;
             state.chunks.set(env.id, entry);
             const ready = entry.parts.length === env.n && entry.parts.every((p) => typeof p === 'string');
@@ -112,14 +121,13 @@
         try {
           msg = await SL.unpackMessage(text);
         } catch (err) {
-          if (SL.debug) SL.log('[sig] unpack fail', 'len', text.length, 'head', JSON.stringify(text.slice(0, 16)), String(err && err.message || err));
-          else console.warn('[signal] cannot unpack message', err);
+          if (SL.debug) SL.log('[sig] unpack fail', String((err && err.message) || err));
           return;
         }
         dispatch(msg);
       }
 
-      function onWsEvent(raw) {
+      function onWsEvent(raw, conn) {
         let ev;
         try {
           ev = JSON.parse(raw);
@@ -127,11 +135,14 @@
           return;
         }
         if (!ev || ev.event !== 'message') return;
-        if (ev.time) state.since = ev.time;
+        if (ev.time) conn.since = ev.time;
         handleText(ev.message);
       }
 
-      function connectWs() {
+      /* ────────── подключение к одному серверу ────────── */
+
+      function connectWs(server) {
+        const conn = connOf(server);
         return new Promise((resolve, reject) => {
           const url = server.replace(/^http/i, 'ws') + '/' + topic + '/ws';
           let ws;
@@ -152,26 +163,28 @@
 
           ws.addEventListener('open', () => {
             clearTimeout(timer);
-            state.ws = ws;
+            conn.ws = ws;
+            conn.attempts = 0;
             resolve(ws);
           });
-          ws.addEventListener('message', (e) => onWsEvent(e.data));
+          ws.addEventListener('message', (e) => onWsEvent(e.data, conn));
           ws.addEventListener('error', () => {
             clearTimeout(timer);
             reject(new Error('WebSocket недоступен'));
           });
           ws.addEventListener('close', () => {
             clearTimeout(timer);
-            state.ws = null;
-            if (!state.closed) scheduleReconnect();
+            conn.ws = null;
+            if (!state.closed) scheduleReconnect(server);
           });
         });
       }
 
-      async function pollOnce() {
-        const url = `${server}/${topic}/json?poll=1&since=${state.since}`;
+      async function pollOnce(server) {
+        const conn = connOf(server);
+        const url = `${server}/${topic}/json?poll=1&since=${conn.since}`;
         const res = await fetch(url, { cache: 'no-store' });
-        if (!res.ok) throw new Error('опрос сигнализации: HTTP ' + res.status);
+        if (!res.ok) throw new Error('опрос: HTTP ' + res.status);
         const text = await res.text();
         for (const line of text.split('\n')) {
           if (!line.trim()) continue;
@@ -182,71 +195,70 @@
             continue;
           }
           if (ev.event !== 'message') continue;
-          if (ev.time) state.since = ev.time;
+          if (ev.time) conn.since = ev.time;
           await handleText(ev.message);
         }
       }
 
-      async function pollLoop() {
-        if (state.polling) return;
-        state.polling = true;
+      async function pollLoop(server) {
+        const conn = connOf(server);
+        if (conn.polling) return;
+        conn.polling = true;
         status('poll');
-        while (!state.closed) {
+        while (!state.closed && conn.polling) {
           try {
-            await pollOnce();
+            await pollOnce(server);
           } catch (err) {
-            console.warn('[signal] poll failed', err && err.message);
+            if (SL.debug) SL.log('[sig] poll failed', server, String((err && err.message) || err));
           }
           await sleep(1500);
         }
       }
 
-      async function start() {
-        for (let attempt = 0; attempt < 3 && !state.closed; attempt++) {
+      async function startServer(server) {
+        for (let attempt = 0; attempt < 2 && !state.closed; attempt++) {
           try {
-            await connectWs();
-            state.mode = 'ws';
-            dbg('ws open');
-            status('online');
+            await connectWs(server);
+            if (SL.debug) SL.log('[sig] ws open', server);
             return;
           } catch (err) {
-            console.warn('[signal] ws attempt failed:', err && err.message);
-            await sleep(600 + attempt * 900);
+            if (SL.debug) SL.log('[sig] ws attempt failed', server, String((err && err.message) || err));
+            await sleep(500 + attempt * 900);
           }
         }
         if (!state.closed) {
-          console.warn('[signal] WebSocket недоступен, переключаюсь на HTTP-опрос');
-          pollLoop();
+          if (SL.debug) SL.log('[sig] fallback to poll', server);
+          pollLoop(server);
         }
       }
 
-      function scheduleReconnect() {
+      function scheduleReconnect(server) {
         if (state.closed) return;
-        state.attempts += 1;
-        if (state.attempts > 12) {
-          pollLoop();
+        const conn = connOf(server);
+        conn.attempts += 1;
+        if (conn.attempts > 10) {
+          pollLoop(server);
           return;
         }
-        const delay = Math.min(8000, 800 * state.attempts);
+        const delay = Math.min(8000, 700 * conn.attempts);
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(async () => {
           if (state.closed) return;
           try {
-            await connectWs();
-            state.attempts = 0;
-            status('online');
+            await connectWs(server);
           } catch {
-            scheduleReconnect();
+            scheduleReconnect(server);
           }
         }, delay);
         status('reconnect');
       }
 
+      /* ────────── отправка на все серверы ────────── */
+
       let lastPost = 0;
 
-      async function post(text) {
-        // ntfy.sh ограничивает частоту: держим минимальный интервал и повторяем на 429.
-        const wait = 120 - (Date.now() - lastPost);
+      async function postTo(server, text) {
+        const wait = 80 - (Date.now() - lastPost);
         if (wait > 0) await sleep(wait);
         lastPost = Date.now();
         const res = await fetch(`${server}/${topic}`, {
@@ -256,26 +268,22 @@
           cache: 'no-store',
         });
         if (!res.ok) {
-          const err = new Error('сигнализация: HTTP ' + res.status);
+          const err = new Error(server + ': HTTP ' + res.status);
           err.status = res.status;
           throw err;
         }
       }
 
-      async function postWithRetry(text) {
-        let delay = 1200;
-        for (let attempt = 0; attempt < 4; attempt++) {
-          try {
-            await post(text);
-            return;
-          } catch (err) {
-            const status = err && err.status;
-            if (status !== 429 && status !== 503) throw err;
-            await sleep(delay);
-            delay *= 2;
-          }
-        }
-        throw new Error('сигнализация: сервер перегружен (429)');
+      /** Публикуем на все серверы; достаточно одного успеха. */
+      async function postEverywhere(text) {
+        const results = await Promise.allSettled(servers.map((s) => postTo(s, text)));
+        const ok = results.some((r) => r.status === 'fulfilled');
+        if (ok) return true;
+        const first = results.find((r) => r.status === 'rejected');
+        const err = new Error('все серверы сигнализации недоступны');
+        err.status = first && first.reason && first.reason.status;
+        status('error');
+        throw err;
       }
 
       async function send(obj) {
@@ -283,16 +291,16 @@
         const payload = { ...obj, from: selfId, id: randomId(10), ts: Date.now() };
         const packed = await SL.packMessage(payload);
         if (SL.log) SL.log('[sig] send', obj.t, '->', obj.to || '*', 'len', packed.length);
-        dbg('send', obj.t, 'to', obj.to || '*', 'len', packed.length);
+
         const task = async () => {
           if (packed.length <= MAX_TEXT) {
-            await postWithRetry(packed);
+            await postEverywhere(packed);
             return;
           }
           const id = randomId(8);
           const n = Math.ceil(packed.length / MAX_TEXT);
           for (let i = 0; i < n; i++) {
-            await postWithRetry(JSON.stringify({ k: 'c', id, i, n, d: packed.slice(i * MAX_TEXT, (i + 1) * MAX_TEXT) }));
+            await postEverywhere(JSON.stringify({ k: 'c', id, i, n, d: packed.slice(i * MAX_TEXT, (i + 1) * MAX_TEXT) }));
           }
         };
         const result = state.sendChain.then(task, task);
@@ -300,30 +308,36 @@
         return result;
       }
 
-      await start();
+      // Поднимаем все серверы параллельно — кто ответит первым, тот и доставит.
+      await Promise.all(servers.map((s) => startServer(s)));
 
       return {
         topic,
-        server,
+        server: servers[0],
+        servers,
         selfId,
         get mode() {
-          return state.polling ? 'poll' : 'ws';
+          const anyWs = Array.from(state.conns.values()).some((c) => c.ws && c.ws.readyState === 1);
+          return anyWs ? 'ws' : 'poll';
+        },
+        get online() {
+          return Array.from(state.conns.values()).some((c) => c.ws && c.ws.readyState === 1);
         },
         send,
-        get online() {
-          return !!state.ws && state.ws.readyState === 1;
-        },
         close() {
           state.closed = true;
           clearTimeout(state.reconnectTimer);
           state.chunks.clear();
-          if (state.ws) {
-            try {
-              state.ws.close();
-            } catch {
-              /* ignore */
+          for (const conn of state.conns.values()) {
+            conn.polling = false;
+            if (conn.ws) {
+              try {
+                conn.ws.close();
+              } catch {
+                /* ignore */
+              }
+              conn.ws = null;
             }
-            state.ws = null;
           }
         },
       };

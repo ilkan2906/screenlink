@@ -38,5 +38,6 @@ contextBridge.exposeInMainWorld('sl', {
   openLogs: () => ipcRenderer.invoke('logs:open'),
   logsTail: (count) => ipcRenderer.invoke('logs:tail', count),
   logsPath: () => ipcRenderer.invoke('logs:path'),
+  clearLogs: () => ipcRenderer.invoke('logs:clear'),
   testResult: (data) => ipcRenderer.send('test:result', data),
 });

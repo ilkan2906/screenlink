@@ -1255,6 +1255,17 @@
       this.beep(760, 0.02, 0.08);
     },
 
+    onSignalError() {
+      const now = Date.now();
+      if (this._signalErrAt && now - this._signalErrAt < 30000) return;
+      this._signalErrAt = now;
+      SL.toast(
+        'Сервер сигнализации не принял сообщение (лимит запросов). Работают зеркала — комната должна продолжать работать.',
+        'warn',
+        6000,
+      );
+    },
+
     onPong(msg) {
       const hook = this._pongHook;
       this._pongHook = null;
@@ -1670,6 +1681,11 @@
           res && res.openError ? 'warn' : 'ok',
           4000,
         );
+      });
+      this.on('#btn-logs-clear', 'click', async () => {
+        const res = await window.sl.clearLogs();
+        await this.loadLogs();
+        SL.toast(res && res.ok ? 'Логи очищены' : 'Не удалось очистить логи', res && res.ok ? 'ok' : 'err', 2200);
       });
       this.on('#btn-logs-copy', 'click', async () => {
         const text = await window.sl.logsTail(400);

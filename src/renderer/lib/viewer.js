@@ -602,7 +602,14 @@
       stats.state = 'connecting';
 
       try {
-        signal = await SL.Signal.open({ code, role: 'viewer', onMessage: onSignal, onStatus: () => {} });
+        signal = await SL.Signal.open({
+          code,
+          role: 'viewer',
+          onMessage: onSignal,
+          onStatus: (state) => {
+            if (state === 'error' && SL.App && SL.App.onSignalError) SL.App.onSignalError();
+          },
+        });
         selfId = signal.selfId;
       } catch (err) {
         this.leave();

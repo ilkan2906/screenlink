@@ -62,6 +62,7 @@ const isSmoke = argv.includes('--smoke');
 const isE2EAuth = argv.includes('--e2e-auth');
 const isE2ERooms = argv.includes('--e2e-rooms');
 const isProbe = argv.includes('--probe');
+const noMock = argv.includes('--no-mock');
 const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth || isE2ERooms || isProbe;
 
 const SRC_TYPES = ['screen', 'window'];
@@ -484,6 +485,19 @@ function registerIpc() {
   });
 
   ipcMain.handle('logs:path', () => logPath());
+
+  ipcMain.handle('logs:clear', () => {
+    try {
+      const file = logPath();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '', 'utf8');
+      logState.lines = [];
+      logLine('main', 'logs cleared');
+      return { ok: true, path: file };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
 
   ipcMain.on('test:result', (_e, data) => {
     console.log('TEST_MESSAGE', JSON.stringify(data));
@@ -1118,7 +1132,7 @@ if (isTesting) {
 
 app.whenReady().then(async () => {
   registerProtocol();
-  if (isTesting) {
+  if (isTesting && !noMock) {
     try {
       ({ startMockNtfy } = require('../../tools/mock-ntfy'));
       mockSignal = await startMockNtfy(0);

@@ -30,7 +30,8 @@
   myRooms: [],
   recentRooms: [],
     customBitrateMbps: null,
-    signaling: { server: 'https://ntfy.sh' },
+    signaling: { server: 'https://ntfy.sh',
+    mirrors: ['https://ntfy.envs.net', 'https://ntfy.adminforge.de', 'https://ntfy.hostux.net'] },
   };
 
   SL.settings = {
@@ -43,7 +44,8 @@
   // (работает и в приложении, и в веб-версии, где настройки не загружаются с диска).
   const __forcedServer = new URLSearchParams(location.search).get('signal');
   if (__forcedServer) {
-    SL.settings.signaling = { ...SL.settings.signaling, server: __forcedServer };
+    // В тестах работаем только с указанным сервером, без публичных зеркал.
+    SL.settings.signaling = { ...SL.settings.signaling, server: __forcedServer, mirrors: [] };
   }
 
   SL.loadSettings = async () => {

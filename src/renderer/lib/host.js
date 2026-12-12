@@ -893,7 +893,15 @@
       const forced = opts.code ? SL.normalizeCode(opts.code) : '';
       code = forced.length === 8 ? forced : SL.makeCode();
       try {
-        signal = await SL.Signal.open({ code, role: 'host', onMessage: onSignal, onStatus: () => notify() });
+        signal = await SL.Signal.open({
+          code,
+          role: 'host',
+          onMessage: onSignal,
+          onStatus: (state) => {
+            if (state === 'error' && SL.App && SL.App.onSignalError) SL.App.onSignalError();
+            notify();
+          },
+        });
         selfId = signal.selfId;
       } catch (err) {
         this.stop();
