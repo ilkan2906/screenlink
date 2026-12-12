@@ -77,6 +77,14 @@
     }
   }
 
+  window.__slErrors = [];
+  window.addEventListener('error', (e) => {
+    window.__slErrors.push(String((e && e.message) || e));
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    window.__slErrors.push('promise: ' + String((e && e.reason && e.reason.message) || (e && e.reason) || e));
+  });
+
   const App = (SL.App = {
     levels: { system: 0, mic: 0 },
 
@@ -1203,37 +1211,37 @@
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') this.joinFromUi();
       });
-      $('#btn-join').addEventListener('click', () => this.joinFromUi());
-      $('#btn-back-home').addEventListener('click', () => this.go('home'));
+      this.on('#btn-join', 'click', () => this.joinFromUi());
+      this.on('#btn-back-home', 'click', () => this.go('home'));
 
-      $('#btn-mute').addEventListener('click', () => {
+      this.on('#btn-mute', 'click', () => {
         const muted = !SL.Player.snapshot().muted;
         SL.Player.setMuted(muted);
         this.setMutedUi(muted, true);
       });
 
-      $('#vol').addEventListener('input', () => {
+      this.on('#vol', 'input', () => {
         const muted = SL.Player.setVolume(Number($('#vol').value) / 100);
         this.setMutedUi(muted, false);
       });
 
-      $('#btn-fullscreen').addEventListener('click', () => {
+      this.on('#btn-fullscreen', 'click', () => {
         window.__slFullscreen = true;
         window.sl.setFullScreen(true);
       });
 
-      $('#btn-grid').addEventListener('click', () => {
+      this.on('#btn-grid', 'click', () => {
         const mode = SL.Player.toggleGrid();
         $('#btn-grid').classList.toggle('is-active', mode === 'grid');
       });
 
-      $('#btn-stats-toggle').addEventListener('click', () => {
+      this.on('#btn-stats-toggle', 'click', () => {
         const box = $('#stats-box');
         box.hidden = !box.hidden;
         this.renderViewerStats();
       });
 
-      $('#btn-control').addEventListener('click', () => {
+      this.on('#btn-control', 'click', () => {
         if (controlState === 'allowed') {
           SL.Viewer.releaseControl();
           this.renderControlState('none');
@@ -1247,14 +1255,14 @@
         this.renderControlState('requested');
       });
 
-      $('#btn-new-demo').addEventListener('click', () => {
+      this.on('#btn-new-demo', 'click', () => {
         window.sl.openViewerWindow('');
       });
 
-      $('#btn-mic-watch').addEventListener('click', () => this.toggleMic());
-      $('#btn-mic-player').addEventListener('click', () => this.toggleMic());
+      this.on('#btn-mic-watch', 'click', () => this.toggleMic());
+      this.on('#btn-mic-player', 'click', () => this.toggleMic());
 
-      $('#btn-leave').addEventListener('click', () => {
+      this.on('#btn-leave', 'click', () => {
         SL.Viewer.leave();
         SL.Player.clear();
         const voice = $('#voice-room');
@@ -1444,12 +1452,12 @@
 
     wireSettings() {
       const modal = $('#modal-settings');
-      $('#btn-settings').addEventListener('click', () => this.openSettings());
+      this.on('#btn-settings', 'click', () => this.openSettings());
       modal.addEventListener('click', (e) => {
         if (e.target === modal || e.target.closest('[data-close]')) modal.hidden = true;
       });
 
-      $('#btn-save-settings').addEventListener('click', async () => {
+      this.on('#btn-save-settings', 'click', async () => {
         const bitrateRaw = $('#set-bitrate').value.trim();
         const bitrate = bitrateRaw === '' ? null : Math.min(60, Math.max(1, Number(bitrateRaw) || 0)) || null;
         await SL.saveSettings({
@@ -1493,7 +1501,7 @@
         SL.toast('Настройки сохранены', 'ok', 2000);
       });
 
-      $('#btn-check-updates').addEventListener('click', async () => {
+      this.on('#btn-check-updates', 'click', async () => {
         const res = await window.sl.checkUpdates();
         if (res.status === 'dev') SL.toast(res.message, 'info', 4200);
         else if (res.status === 'ok') SL.toast(res.version ? `Последняя версия: ${res.version}` : 'Обновлений нет', 'ok');
@@ -1566,6 +1574,7 @@
 
     wireUpdates() {
       const btn = $('#btn-update');
+      if (!btn) return;
       btn.addEventListener('click', async () => {
         if (btn.dataset.ready === '1') await window.sl.installUpdate();
         else SL.toast('Обновление скачивается, подожди немного', 'info', 3000);
@@ -1756,6 +1765,58 @@
       SL.showScreen('share');
       SL.App.renderHost();
       return { ...res, approval: SL.settings.requireApproval };
+    },
+
+    async buttonsProbe() {
+      const out = { errors: window.__slErrors.slice(0, 8) };
+      const settingsBtn = $('#btn-settings');
+      out.settingsBtn = !!settingsBtn;
+      if (settingsBtn) {
+        settingsBtn.click();
+        await new Promise((r) => setTimeout(r, 250));
+        out.settingsOpen = !$('#modal-settings').hidden;
+        $('#modal-settings').hidden = true;
+      }
+      const updateBtn = $('#btn-update');
+      out.updateHidden = updateBtn ? updateBtn.hidden : null;
+      if (updateBtn) {
+        let toasted = false;
+        const origToast = SL.toast;
+        SL.toast = (...args) => {
+          toasted = true;
+          return origToast(...args);
+        };
+        updateBtn.click();
+        await new Promise((r) => setTimeout(r, 250));
+        SL.toast = origToast;
+        out.updateClickHandled = toasted || updateBtn.dataset.ready === '1';
+      }
+      const clicks = {};
+      const tryClick = async (id, check) => {
+        const el = $(id);
+        if (!el) {
+          clicks[id] = 'нет элемента';
+          return;
+        }
+        try {
+          el.click();
+          await new Promise((r) => setTimeout(r, 200));
+          clicks[id] = check ? check() : 'ok';
+        } catch (e) {
+          clicks[id] = 'ошибка: ' + ((e && e.message) || e);
+        }
+      };
+
+      await tryClick('#btn-new-room', () => ($('#modal-room').hidden ? 'модал не открылся' : 'модал открыт'));
+      $('#modal-room').hidden = true;
+      await tryClick('#btn-profile-edit', () => ($('#profile-setup').hidden ? 'форма не открылась' : 'форма открыта'));
+      await tryClick('#btn-mic-watch', () => 'нажато');
+      await tryClick('#btn-voice-master', () => (SL.Voice.masterMuted ? 'звук выкл' : 'звук вкл'));
+      await tryClick('#chat-send', () => 'нажато');
+      await tryClick('#btn-invite', () => 'нажато');
+      out.clicks = clicks;
+      out.errorsAfter = window.__slErrors.slice(0, 8);
+      return out;
     },
 
     async roomUi() {

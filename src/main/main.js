@@ -31,7 +31,8 @@ const isE2EVoice = argv.includes('--e2e-voice');
 const isSmoke = argv.includes('--smoke');
 const isE2EAuth = argv.includes('--e2e-auth');
 const isE2ERooms = argv.includes('--e2e-rooms');
-const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth || isE2ERooms;
+const isProbe = argv.includes('--probe');
+const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth || isE2ERooms || isProbe;
 
 const SRC_TYPES = ['screen', 'window'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -457,6 +458,16 @@ function waitLoaded(win) {
     win.webContents.once('did-fail-load', () => resolve());
     setTimeout(resolve, 8000);
   });
+}
+
+async function runProbe() {
+  const win = createWindow({ show: true, width: 1100, height: 740, query: { debug: '1' } });
+  await waitLoaded(win);
+  await sleep(1500);
+  const out = await win.webContents
+    .executeJavaScript('SL.test.buttonsProbe()', true)
+    .catch((e) => ({ error: String((e && e.message) || e) }));
+  finishTest('probe', out);
 }
 
 async function runE2ERooms() {
@@ -1084,6 +1095,11 @@ app.whenReady().then(async () => {
 
   if (isE2ERooms) {
     runE2ERooms();
+    return;
+  }
+
+  if (isProbe) {
+    runProbe();
     return;
   }
 
