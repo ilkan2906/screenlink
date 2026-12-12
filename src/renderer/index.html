@@ -214,14 +214,24 @@
           </aside>
 
           <div class="room-main">
+            <div class="room-main-head">
+              <span class="room-title" id="room-title">Комната</span>
+              <span class="room-timer" id="room-timer">0:00</span>
+              <span class="ov-spacer"></span>
+              <button class="icon-btn" id="btn-invite" title="Пригласить друга">
+                <svg class="ic"><use href="#i-link" /></svg>
+              </button>
+              <button class="icon-btn" id="ctl-chat" title="Чат">
+                <svg class="ic"><use href="#i-users" /></svg>
+              </button>
+            </div>
+
             <div class="room-stage">
               <video id="host-preview" autoplay muted playsinline></video>
               <div class="stage-voice" id="stage-voice" hidden>
                 <div class="voice-stage-title">Голосовая комната</div>
                 <p class="muted" id="stage-voice-note">Друзья могут присоединиться по коду и разговаривать. Экран — когда захочешь.</p>
-                <button class="btn btn--discord" id="btn-start-sharing">
-                  <svg class="ic"><use href="#i-monitor" /></svg>Показать экран
-                </button>
+                <div class="participants-grid" id="stage-participants"></div>
               </div>
               <div class="stage-top">
                 <span class="badge badge--live"><span class="dot"></span><span id="stage-status">Демонстрация идёт</span></span>
@@ -231,6 +241,29 @@
                 <span class="badge" id="host-source-name">—</span>
               </div>
             </div>
+            <div class="room-controls" id="host-controls">
+              <button class="ctl-btn ctl-btn--share" id="ctl-screen" title="Показать экран">
+                <svg class="ic"><use href="#i-monitor" /></svg>
+                <span>Экран</span>
+              </button>
+              <button class="ctl-btn" id="ctl-camera" title="Камера">
+                <svg class="ic"><use href="#i-camera" /></svg>
+                <span>Камера</span>
+              </button>
+              <button class="ctl-btn" id="ctl-mic" title="Микрофон">
+                <svg class="ic"><use href="#i-mic" /></svg>
+                <span>Микрофон</span>
+              </button>
+              <button class="ctl-btn" id="ctl-sound" title="Выключить звук">
+                <svg class="ic"><use href="#i-mute" /></svg>
+                <span>Звук</span>
+              </button>
+              <button class="ctl-btn ctl-btn--danger" id="ctl-leave" title="Выйти">
+                <svg class="ic"><use href="#i-x" /></svg>
+                <span>Выйти</span>
+              </button>
+            </div>
+
 <div class="reactions-bar" id="reactions-share">
               <button class="reaction-btn" data-emoji="👍">👍</button>
               <button class="reaction-btn" data-emoji="😂">😂</button>
@@ -310,6 +343,18 @@
           </aside>
 
           <div class="room-main">
+            <div class="room-main-head">
+              <span class="room-title" id="watch-title">Комната</span>
+              <span class="room-timer" id="watch-timer">0:00</span>
+              <span class="ov-spacer"></span>
+              <button class="icon-btn" id="btn-invite-watch" title="Пригласить друга">
+                <svg class="ic"><use href="#i-link" /></svg>
+              </button>
+              <button class="icon-btn" id="ctl-chat-watch" title="Чат">
+                <svg class="ic"><use href="#i-users" /></svg>
+              </button>
+            </div>
+
             <div class="room-stage">
               <audio id="remote-audio" autoplay></audio>
 
@@ -365,6 +410,25 @@
                 <div class="voice-stage-title">Демонстрация ещё не началась</div>
                 <p class="muted" id="voice-room-note">Общаемся голосом. Хост включит экран — картинка появится сама.</p>
               </div>
+            </div>
+
+            <div class="room-controls" id="watch-controls">
+              <button class="ctl-btn" id="ctl-mic-watch" title="Микрофон">
+                <svg class="ic"><use href="#i-mic" /></svg>
+                <span>Микрофон</span>
+              </button>
+              <button class="ctl-btn" id="ctl-sound-watch" title="Выключить звук">
+                <svg class="ic"><use href="#i-mute" /></svg>
+                <span>Звук</span>
+              </button>
+              <button class="ctl-btn" id="ctl-fullscreen-watch" title="На весь экран">
+                <svg class="ic"><use href="#i-full" /></svg>
+                <span>Экран</span>
+              </button>
+              <button class="ctl-btn ctl-btn--danger" id="ctl-leave-watch" title="Выйти">
+                <svg class="ic"><use href="#i-x" /></svg>
+                <span>Выйти</span>
+              </button>
             </div>
 <div class="reactions-bar" id="reactions-watch">
               <button class="reaction-btn" data-emoji="👍">👍</button>

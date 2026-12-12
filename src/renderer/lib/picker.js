@@ -512,6 +512,10 @@
       updateFoot();
     },
 
+    async openCamera(intent) {
+      await this.open(intent || 'new');
+      setTab('camera');
+    },
     open,
     close,
     isOpen: () => el.modal && !el.modal.hidden,

@@ -11,6 +11,8 @@
   let pttHeld = false;
   let reactionsSeen = 0;
   let autoApprove = false;
+  let roomStartedAt = 0;
+  let timerLoop = null;
 
   async function grabFrame(media) {
     const video = document.createElement('video');
@@ -99,6 +101,7 @@
       this.wireWatch();
       this.wireSettings();
       this.wireUpdates();
+      this.wireRoomControls();
 
       SL.Host.setOnChange(() => this.renderHost());
       SL.Viewer.setControlHooks({
@@ -112,6 +115,7 @@
       this.startRecordTimer();
 
       this.wireHotkeys();
+      this.startRoomTimer();
 
       document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
@@ -149,6 +153,60 @@
           SL.Viewer.leave();
         }
       });
+    },
+
+    startRoomTimer() {
+      if (timerLoop) clearInterval(timerLoop);
+      timerLoop = setInterval(() => {
+        const inRoom = !!(SL.Host.code || SL.Viewer.active);
+        if (inRoom && !roomStartedAt) roomStartedAt = Date.now();
+        if (!inRoom) roomStartedAt = 0;
+        const text = roomStartedAt
+          ? `${Math.floor((Date.now() - roomStartedAt) / 60000)}:${String(Math.floor(((Date.now() - roomStartedAt) % 60000) / 1000)).padStart(2, '0')}`
+          : '0:00';
+        for (const id of ['#room-timer', '#watch-timer']) {
+          const el = $(id);
+          if (el) el.textContent = text;
+        }
+      }, 1000);
+    },
+
+    /** Панель управления внизу комнаты (как в Discord). */
+    wireRoomControls() {
+      const isOwner = () => SL.Host.voiceOnly || SL.Host.sharing;
+      const bind = (id, fn) => {
+        const el = $(id);
+        if (el) el.addEventListener('click', fn);
+      };
+
+      bind('#ctl-screen', () => SL.Picker.open('new'));
+      bind('#ctl-camera', () => SL.Picker.openCamera('new'));
+      bind('#ctl-mic', () => this.toggleMic());
+      bind('#ctl-sound', () => this.toggleMasterMute());
+      bind('#ctl-leave', () => this.leaveRoom());
+      bind('#ctl-mic-watch', () => this.toggleMic());
+      bind('#ctl-sound-watch', () => this.toggleMasterMute());
+      bind('#ctl-fullscreen-watch', () => {
+        window.__slFullscreen = true;
+        window.sl.setFullScreen(true);
+      });
+      bind('#ctl-leave-watch', () => this.leaveRoom());
+
+      const toggleChat = (roomId) => {
+        const room = $(roomId);
+        if (room) room.classList.toggle('no-chat');
+      };
+      bind('#ctl-chat', () => toggleChat('#share-room'));
+      bind('#ctl-chat-watch', () => toggleChat('#watch-room'));
+
+      const invite = async () => {
+        const code = this.currentCode();
+        if (!code) return;
+        await window.sl.copyText('screenlink://join/' + SL.normalizeCode(code));
+        SL.toast('Ссылка-приглашение скопирована', 'ok', 2600);
+      };
+      bind('#btn-invite', invite);
+      bind('#btn-invite-watch', invite);
     },
 
     wireHotkeys() {
@@ -466,7 +524,7 @@
       const roster = isOwner ? SL.Host.participants : SL.Viewer.participants;
       const localId = isOwner ? SL.Host.selfId : SL.Viewer.selfId;
       const levels = (SL.Voice && SL.Voice.levels) || {};
-      const targets = [isOwner ? $('#participants') : $('#voice-participants')].filter(Boolean);
+      const targets = [isOwner ? $('#participants') : $('#voice-participants'), isOwner ? $('#stage-participants') : null].filter(Boolean);
 
       for (const box of targets) {
         const isGrid = box.classList.contains('participants-grid');
@@ -587,6 +645,13 @@
       }
       const sub = isOwner ? $('#host-sub') : $('#watch-sub');
       if (sub) sub.textContent = !micOn ? 'микрофон выключен' : muted ? 'микрофон выключен' : 'микрофон включён';
+      for (const id of ['#ctl-mic', '#ctl-mic-watch']) {
+        const btn = $(id);
+        if (!btn) continue;
+        btn.classList.toggle('is-mic-on', micOn && !muted);
+        btn.classList.toggle('is-mic-muted', !micOn || muted);
+        btn.querySelector('span').textContent = !micOn ? 'Микрофон' : muted ? 'Микрофон выкл' : 'Микрофон';
+      }
     },
 
     async toggleMic() {
@@ -631,6 +696,12 @@
 
     /* ── экран демонстрации ── */
 
+    /** Безопасная привязка: нет элемента — нет исключения. */
+    on(selector, event, handler) {
+      const el = $(selector);
+      if (el) el.addEventListener(event, handler);
+    },
+
     wireShare() {
       $('#btn-copy-code').addEventListener('click', async () => {
         const text = SL.Host.codeText;
@@ -667,7 +738,7 @@
       const shotBtn2 = $('#chat-shot-watch');
       if (shotBtn2) shotBtn2.addEventListener('click', () => this.sendShot());
 
-      $('#btn-stop-share').addEventListener('click', async () => {
+      this.on('#btn-stop-share', 'click', async () => {
         if (SL.Host.sharing) {
           await SL.Host.stopSharing();
           this.renderHost();
@@ -679,7 +750,7 @@
         SL.toast('Ты вышел из комнаты', 'info', 2200);
       });
 
-      $('#btn-start-sharing').addEventListener('click', () => SL.Picker.open('new'));
+      this.on('#btn-start-sharing', 'click', () => SL.Picker.open('new'));
       for (const bar of ['#reactions-share', '#reactions-watch']) {
         const el = $(bar);
         if (!el) continue;
@@ -690,19 +761,19 @@
         });
       }
 
-      $('#btn-mic').addEventListener('click', () => this.toggleMic());
-      $('#btn-master-mute').addEventListener('click', () => this.toggleMasterMute());
-      $('#btn-voice-master').addEventListener('click', () => this.toggleMasterMute());
-      $('#btn-voice-leave').addEventListener('click', () => this.leaveRoom());
-      $('#btn-voice-copy').addEventListener('click', async () => {
+      this.on('#btn-mic', 'click', () => this.toggleMic());
+      this.on('#btn-master-mute', 'click', () => this.toggleMasterMute());
+      this.on('#btn-voice-master', 'click', () => this.toggleMasterMute());
+      this.on('#btn-voice-leave', 'click', () => this.leaveRoom());
+      this.on('#btn-voice-copy', 'click', async () => {
         await window.sl.copyText(SL.formatCode(this.currentCode()));
         SL.toast('Код скопирован', 'ok', 2000);
       });
-      $('#btn-voice-link').addEventListener('click', async () => {
+      this.on('#btn-voice-link', 'click', async () => {
         await window.sl.copyText('screenlink://join/' + SL.normalizeCode(this.currentCode()));
         SL.toast('Ссылка скопирована — отправь её другу', 'ok', 2600);
       });
-      $('#btn-room-exit').addEventListener('click', () => this.leaveRoom());
+      this.on('#btn-room-exit', 'click', () => this.leaveRoom());
 
       $('#btn-switch-source').addEventListener('click', () => SL.Picker.open('switch'));
 
@@ -1371,7 +1442,7 @@
 
     async startVoiceRoom(code) {
       await SL.loadSettings();
-      await SL.saveSettings({ roomPassword: '' });
+      await SL.saveSettings({ roomPassword: '', requireApproval: false });
       const res = await SL.Host.start({ voiceOnly: true, code, preset: '720p30' });
       SL.showScreen('share');
       SL.App.renderHost();
@@ -1433,6 +1504,17 @@
     async recordToggleTest() {
       await SL.Host.toggleRecording();
       return SL.Host.recording;
+    },
+
+    async masterMuteDirect() {
+      try {
+        SL.App.toggleMasterMute();
+        const after = SL.Voice ? SL.Voice.masterMuted : null;
+        SL.App.toggleMasterMute();
+        return { after, has: typeof SL.App.toggleMasterMute };
+      } catch (e) {
+        return { error: String((e && e.message) || e), has: typeof SL.App.toggleMasterMute };
+      }
     },
 
     async setAutoApprove(on) {
@@ -1591,6 +1673,20 @@
         previewReady: !!$('#host-preview').videoWidth,
         qrRendered: !!qrSvg,
         inviteLink: SL.Host.inviteLink,
+        timer: ($('#room-timer') || {}).textContent,
+        muteProbe: await (async () => {
+          const btn = $('#btn-master-mute');
+          if (!btn) return { error: 'no button' };
+          btn.click();
+          await new Promise((r) => setTimeout(r, 150));
+          const on = SL.Voice ? SL.Voice.masterMuted : null;
+          btn.click();
+          await new Promise((r) => setTimeout(r, 150));
+          const off = SL.Voice ? SL.Voice.masterMuted : null;
+          return { on, off };
+        })(),
+        controls: ['#ctl-screen', '#ctl-camera', '#ctl-mic', '#ctl-sound', '#ctl-leave'].filter((id) => !!$(id)).length,
+        stageParticipants: SL.$('#stage-participants .participant-card').length,
       };
     },
 
