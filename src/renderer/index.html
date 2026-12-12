@@ -82,6 +82,7 @@
         <span class="brand-ver" id="app-version"></span>
       </div>
       <div class="top-actions">
+        <span class="hint-keys" id="hotkey-hint" hidden>Ctrl+Shift+M — микрофон · Ctrl+Shift+D — звук · V — говорить</span>
         <span class="badge" id="room-badge" hidden></span>
         <button class="btn btn--tiny btn--danger" id="btn-room-exit" hidden>Выйти</button>
         <button class="btn btn--tiny btn--update" id="btn-update" hidden>
@@ -203,6 +204,15 @@
             </div>
 
             <div class="panel">
+              <div class="panel-head"><span class="panel-label">Чат комнаты</span></div>
+              <ul class="chat" id="chat-list"><li class="empty">Сообщений пока нет</li></ul>
+              <div class="chat-row">
+                <input class="input" id="chat-input" placeholder="Сообщение…" maxlength="400" />
+                <button class="btn btn--tiny" id="chat-send">Отпр.</button>
+              </div>
+            </div>
+
+            <div class="panel">
               <div class="panel-head">
                 <span class="panel-label">Источники</span>
                 <span class="pill" id="source-count">0</span>
@@ -241,6 +251,8 @@
             <input id="join-code" class="input input--code" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH" maxlength="9" />
             <button class="btn btn--primary" id="btn-join">Смотреть</button>
           </div>
+          <input id="join-password" class="input" type="password" autocomplete="off" placeholder="Пароль комнаты (если есть)" maxlength="64" />
+
           <div class="join-status" id="join-status"></div>
           <button class="link-btn" id="btn-back-home">← на главный экран</button>
         </div>
@@ -279,7 +291,7 @@
               <button class="icon-btn" id="btn-mute" title="Звук">
                 <svg class="ic"><use href="#i-volume" /></svg>
               </button>
-              <input type="range" id="vol" min="0" max="100" value="100" class="range" />
+              <input type="range" id="vol" min="0" max="100" value="70" class="range" />
               <span class="ov-spacer"></span>
               <button class="btn btn--tiny" id="btn-mic-player" title="Микрофон">Микрофон</button>
               <button class="icon-btn" id="btn-new-demo" title="Открыть ещё одну демонстрацию в новом окне">
@@ -309,6 +321,14 @@
           </div>
           <p class="muted" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
           <div class="participants-grid" id="voice-participants"></div>
+          <div class="chat chat--room">
+            <ul class="chat" id="chat-list-watch"><li class="empty">Сообщений пока нет</li></ul>
+            <div class="chat-row">
+              <input class="input" id="chat-input-watch" placeholder="Сообщение…" maxlength="400" />
+              <button class="btn btn--tiny" id="chat-send-watch">Отпр.</button>
+            </div>
+          </div>
+
           <div class="voice-actions">
             <button class="btn btn--primary" id="btn-mic-watch">Включить микрофон</button>
             <button class="btn" id="btn-voice-master">Выключить звук</button>
@@ -434,6 +454,16 @@
           </label>
 
           <label class="field">
+            <span class="field-label">Пароль комнаты (пусто — без пароля)</span>
+            <input class="input" id="set-room-pass" type="password" autocomplete="off" placeholder="например, 1234" maxlength="64" />
+          </label>
+
+          <label class="check">
+            <input type="checkbox" id="set-sounds" />
+            <span>Звуки входа/выхода участников</span>
+          </label>
+
+          <label class="field">
             <span class="field-label">Шумоизоляция микрофона</span>
             <select class="input select" id="set-noise">
               <option value="off">Выключена</option>
@@ -446,6 +476,11 @@
           <label class="check">
             <input type="checkbox" id="set-audio" />
             <span>Захватывать звук системы</span>
+          </label>
+
+          <label class="check">
+            <input type="checkbox" id="set-ptt" />
+            <span>Push-to-talk: говорить по удержанию клавиши V</span>
           </label>
 
           <label class="check">

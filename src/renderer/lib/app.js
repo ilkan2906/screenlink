@@ -6,6 +6,9 @@
 
   let recTimer = null;
   let controlState = 'none';
+  let chatLog = [];
+  let knownPeers = new Map(); // vid -> nick, для уведомлений о входе/выходе
+  let pttHeld = false;
 
   async function grabFrame(media) {
     const video = document.createElement('video');
@@ -106,6 +109,8 @@
       this.renderControlState('none');
       this.startRecordTimer();
 
+      this.wireHotkeys();
+
       document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         if (SL.Picker.isOpen()) {
@@ -140,6 +145,55 @@
         if (cmd === 'quit') {
           SL.Host.stop();
           SL.Viewer.leave();
+        }
+      });
+    },
+
+    wireHotkeys() {
+      const typing = (e) => {
+        const el = e.target;
+        return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+      };
+
+      document.addEventListener('keydown', (e) => {
+        if (typing(e)) return;
+        const inRoom = !!(SL.Host.code || SL.Viewer.active);
+        if (!inRoom) return;
+
+        if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') {
+          e.preventDefault();
+          this.toggleMic();
+          return;
+        }
+        if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
+          e.preventDefault();
+          this.toggleMasterMute();
+          return;
+        }
+        // Push-to-talk: удерживаем клавишу — говорим.
+        if (
+          SL.settings.pttEnabled !== false &&
+          e.code === 'KeyV' &&
+          !e.repeat &&
+          !e.ctrlKey && !e.altKey && !e.metaKey
+        ) {
+          const micOn = SL.Voice && SL.Voice.micOn;
+          if (!micOn) return;
+          e.preventDefault();
+          pttHeld = true;
+          SL.Voice.setMuted(false);
+          this.renderMicButtons(SL.Host.voiceOnly || SL.Host.sharing);
+          this.renderParticipants();
+        }
+      });
+
+      document.addEventListener('keyup', (e) => {
+        if (!pttHeld || e.code !== 'KeyV') return;
+        pttHeld = false;
+        if (SL.Voice && SL.Voice.micOn) {
+          SL.Voice.setMuted(true);
+          this.renderMicButtons(SL.Host.voiceOnly || SL.Host.sharing);
+          this.renderParticipants();
         }
       });
     },
@@ -186,6 +240,9 @@
       if (SL.Host.code) SL.Host.stop();
       if (SL.Viewer.active) SL.Viewer.leave();
       SL.Player.clear();
+      chatLog = [];
+      knownPeers = new Map();
+      this.renderChat();
       const voice = $('#voice-room');
       if (voice) voice.hidden = true;
       this.renderRoomChrome();
@@ -195,6 +252,8 @@
     /** Шапка: код комнаты и кнопка «Выйти» — видны в любом режиме комнаты. */
     renderRoomChrome() {
       const inRoom = !!(SL.Host.code || SL.Viewer.active);
+      const hint = $('#hotkey-hint');
+      if (hint) hint.hidden = !inRoom;
       const exit = $('#btn-room-exit');
       const badge = $('#room-badge');
       if (exit) exit.hidden = !inRoom;
@@ -232,6 +291,96 @@
       } catch (err) {
         SL.toast('Не удалось создать комнату: ' + ((err && err.message) || err), 'err', 6000);
       }
+    },
+
+    async sendChat(text, which) {
+      const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
+      const clean = String(text || '').trim();
+      if (!clean) return;
+      try {
+        if (isOwner) await SL.Host.sendChat(clean);
+        else await SL.Viewer.sendChat(clean);
+      } catch (err) {
+        SL.toast('Сообщение не отправлено: ' + ((err && err.message) || err), 'err', 4000);
+        return;
+      }
+      const input = which === 'watch' ? $('#chat-input-watch') : $('#chat-input');
+      if (input) input.value = '';
+    },
+
+    onChat(msg) {
+      const roster = (SL.Host.code ? SL.Host.participants : SL.Viewer.participants) || [];
+      const person = roster.find((p) => p.vid === msg.from);
+      const nick = (person && person.nick) || msg.nick || 'Гость';
+      chatLog.push({ nick, text: String(msg.text || '').slice(0, 400), at: Date.now() });
+      if (chatLog.length > 100) chatLog.shift();
+      this.renderChat();
+    },
+
+    renderChat() {
+      const boxes = [$('#chat-list'), $('#chat-list-watch')].filter(Boolean);
+      for (const box of boxes) {
+        box.innerHTML = '';
+        if (!chatLog.length) {
+          const empty = document.createElement('li');
+          empty.className = 'empty';
+          empty.textContent = 'Сообщений пока нет';
+          box.appendChild(empty);
+          continue;
+        }
+        for (const item of chatLog.slice(-50)) {
+          const li = document.createElement('li');
+          const author = document.createElement('span');
+          author.className = 'chat-author';
+          author.textContent = item.nick + ': ';
+          const text = document.createElement('span');
+          text.textContent = item.text;
+          li.append(author, text);
+          box.appendChild(li);
+        }
+        box.scrollTop = box.scrollHeight;
+      }
+    },
+
+    beep(freq, volume, duration) {
+      if (SL.settings.sounds === false) return;
+      try {
+        const ctx = this._beepCtx || new (window.AudioContext || window.webkitAudioContext)();
+        this._beepCtx = ctx;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = freq || 880;
+        gain.gain.value = Math.min(0.02, volume || 0.015);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + (duration || 0.08));
+      } catch {
+        /* ignore */
+      }
+    },
+
+    /** Следим за составом комнаты: уведомления о входе/выходе. */
+    syncRoster(roster) {
+      this.renderRoomChrome();
+      const next = new Map((roster || []).map((p) => [p.vid, p.nick]));
+      for (const [vid, nick] of next) {
+        if (!knownPeers.has(vid) && vid !== this.localId()) {
+          SL.toast(nick + ' зашёл в комнату', 'info', 2600);
+          this.beep(660, 0.015, 0.06);
+        }
+      }
+      for (const [vid, nick] of knownPeers) {
+        if (!next.has(vid) && vid !== this.localId()) {
+          SL.toast(nick + ' вышел из комнаты', 'info', 2400);
+          this.beep(440, 0.012, 0.06);
+        }
+      }
+      knownPeers = next;
+    },
+
+    localId() {
+      return SL.Host.selfId || SL.Viewer.selfId || null;
     },
 
     /** Рендер участников комнаты (с индикаторами речи и громкостью). */
@@ -296,13 +445,38 @@
           lvl.appendChild(fill);
           right.appendChild(lvl);
 
+          if (!isMe && isOwner) {
+            const kick = document.createElement('button');
+            kick.className = 'participant-btn';
+            kick.title = 'Исключить из комнаты';
+            kick.textContent = '✕';
+            kick.addEventListener('click', () => {
+              SL.Host.kick(person.vid);
+              SL.toast(person.nick + ' исключён', 'info', 2400);
+            });
+            right.appendChild(kick);
+          }
+
           if (!isMe) {
+            const muteBtn = document.createElement('button');
+            muteBtn.className = 'participant-btn';
+            const peer = (SL.Voice.peers || []).find((x) => x.vid === person.vid);
+            const muted = peer && peer.volume === 0;
+            muteBtn.textContent = muted ? '🔇' : '🔊';
+            muteBtn.title = muted ? 'Включить звук участника' : 'Заглушить участника';
+            muteBtn.classList.toggle('is-off', !!muted);
+            muteBtn.addEventListener('click', () => {
+              SL.Voice.setPeerVolume(person.vid, muted ? 1 : 0);
+              this.renderParticipants();
+            });
+            right.appendChild(muteBtn);
+
             const vol = document.createElement('input');
             vol.type = 'range';
             vol.min = '0';
             vol.max = '100';
-            const peer = (SL.Voice.peers || []).find((x) => x.vid === person.vid);
-            vol.value = String(Math.round((peer ? peer.volume : 1) * 100));
+            const peerState = (SL.Voice.peers || []).find((x) => x.vid === person.vid);
+            vol.value = String(Math.round((peerState ? peerState.volume : 1) * 100));
             vol.title = 'Громкость';
             vol.className = 'participant-vol';
             vol.addEventListener('input', () => SL.Voice.setPeerVolume(person.vid, Number(vol.value) / 100));
@@ -348,6 +522,7 @@
     /** Зритель: обновление состава комнаты. */
     onParticipants(roster, meta) {
       this.renderRoomChrome();
+      this.syncRoster(roster);
       if (!SL.Viewer.active) {
         this.renderParticipants();
         return;
@@ -385,6 +560,21 @@
       });
 
       $('#btn-qr').addEventListener('click', () => this.openQr());
+
+      const wireChat = (inputId, sendId, which) => {
+        const input = $(inputId);
+        const send = $(sendId);
+        if (!input || !send) return;
+        send.addEventListener('click', () => this.sendChat(input.value, which));
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            this.sendChat(input.value, which);
+          }
+        });
+      };
+      wireChat('#chat-input', '#chat-send', 'share');
+      wireChat('#chat-input-watch', '#chat-send-watch', 'watch');
 
       $('#btn-stop-share').addEventListener('click', async () => {
         if (SL.Host.sharing) {
@@ -491,6 +681,7 @@
         stopBtn.append(icon, document.createTextNode(host.sharing ? 'Остановить показ' : 'Выйти'));
       }
       this.renderRoomChrome();
+      this.syncRoster(host.participants);
       this.renderParticipants();
       const preview2 = $('#host-preview');
       if (preview && host.stream && preview.srcObject !== host.stream) {
@@ -723,6 +914,12 @@
       this.onViewerStatus('');
     },
 
+    onNeedPassword() {
+      this.onViewerStatus('Комната защищена паролем — введи его и нажми «Смотреть»');
+      const pw = $('#join-password');
+      if (pw) pw.focus();
+    },
+
     onViewerStatus(text, isError) {
       const el = $('#join-status');
       if (!el) return;
@@ -753,6 +950,8 @@
       btn.disabled = true;
       this.onViewerStatus('Ищем хоста…');
       try {
+        const pw = $('#join-password');
+        SL.Viewer.setPassword(pw ? pw.value : '');
         await SL.Viewer.join(code, SL.settings.nickname);
         this.onViewerStatus('Подключаемся к потоку…');
       } catch (err) {
@@ -866,6 +1065,9 @@
           preset: $('#set-preset').value,
           shareAudio: $('#set-audio').checked,
           noiseLevel: $('#set-noise').value,
+          roomPassword: ($('#set-room-pass') || {}).value || '',
+          sounds: !!(($('#set-sounds') || {}).checked),
+          pttEnabled: $('#set-ptt').checked,
           customBitrateMbps: bitrate,
           closeToTray: $('#set-tray').checked,
           forceRelay: $('#set-relay').checked,
@@ -928,6 +1130,12 @@
 
       const noise = $('#set-noise');
       if (noise) noise.value = SL.settings.noiseLevel || 'medium';
+      const ptt = $('#set-ptt');
+      if (ptt) ptt.checked = SL.settings.pttEnabled !== false;
+      const roomPass = $('#set-room-pass');
+      if (roomPass) roomPass.value = SL.settings.roomPassword || '';
+      const snd = $('#set-sounds');
+      if (snd) snd.checked = SL.settings.sounds === true;
       $('#set-tray').checked = SL.settings.closeToTray !== false;
       $('#set-relay').checked = !!SL.settings.forceRelay;
       $('#set-stun').value = SL.settings.stunUrl || '';
@@ -1021,6 +1229,7 @@
 
     async startVoiceRoom(code) {
       await SL.loadSettings();
+      await SL.saveSettings({ roomPassword: '' });
       const res = await SL.Host.start({ voiceOnly: true, code, preset: '720p30' });
       SL.showScreen('share');
       SL.App.renderHost();
@@ -1037,6 +1246,39 @@
       };
     },
 
+    async sendChatTest(text) {
+      await SL.App.sendChat(text, 'share');
+      return chatLog.length;
+    },
+
+    async chatLog() {
+      return chatLog.slice(-5).map((c) => c.nick + ': ' + c.text);
+    },
+
+    async kickGuest() {
+      // Исключаем последнего гостя, чтобы первый остался для проверок.
+      const guests = SL.Host.participants.filter((p) => !p.host);
+      const guest = guests[guests.length - 1];
+      if (!guest) return { ok: false };
+      SL.Host.kick(guest.vid);
+      return { ok: true, vid: guest.vid, left: SL.Host.participants.length };
+    },
+
+    async hostShareUi() {
+      const preview = $('#host-preview');
+      return {
+        sharing: SL.Host.sharing,
+        voiceOnly: SL.Host.voiceOnly,
+        previewWidth: preview ? preview.videoWidth : 0,
+        previewHeight: preview ? preview.videoHeight : 0,
+        previewVisibility: preview ? preview.style.visibility : null,
+        voiceStageHidden: $('#stage-voice') ? $('#stage-voice').hidden : null,
+        sourceLabel: ($('#host-source-name') || {}).textContent,
+        sources: SL.Host.sources,
+        screen: SL.currentScreen,
+      };
+    },
+
     async roomUi() {
       return {
         voiceRoomVisible: $('#voice-room') ? !$('#voice-room').hidden : null,
@@ -1046,6 +1288,27 @@
         headerBadge: ($('#room-badge') || {}).textContent,
         participants: SL.$$('#voice-participants .participant-card').length,
       };
+    },
+
+    async startRoomWithPassword(code, password) {
+      await SL.loadSettings();
+      await SL.saveSettings({ roomPassword: password });
+      const res = await SL.Host.start({ voiceOnly: true, code, preset: '720p30' });
+      SL.showScreen('share');
+      SL.App.renderHost();
+      return { ...res, password: SL.settings.roomPassword };
+    },
+
+    async joinWithPassword(code, password) {
+      await SL.loadSettings();
+      SL.App.go('watch');
+      const input = $('#join-code');
+      if (input) input.value = SL.formatCode(code);
+      const pw = $('#join-password');
+      if (pw) pw.value = password;
+      await SL.App.joinFromUi();
+      await new Promise((r) => setTimeout(r, 3000));
+      return { active: SL.Viewer.active, participants: SL.Viewer.participants.length };
     },
 
     async micOn() {
@@ -1229,6 +1492,7 @@
 
     async startHost(code) {
       await SL.loadSettings();
+      await SL.saveSettings({ roomPassword: '' });
       const params = new URLSearchParams(location.search);
       const preset = params.get('preset') || '720p30';
       const sourceMode = params.get('source') || 'screen';

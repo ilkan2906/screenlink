@@ -1729,3 +1729,22 @@ select.input:focus option:checked {
 /* главный экран не должен обрезаться в маленьком окне */
 .screen[data-screen="home"] { overflow: auto; }
 .screen[data-screen="watch"] { overflow: hidden; }
+
+/* чат и горячие клавиши */
+.chat { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 170px; overflow: auto; }
+.chat li { font-size: 13px; line-height: 1.45; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,0.04); }
+.chat li.empty { text-align: center; color: var(--muted); background: none; border: 1px dashed var(--line); }
+.chat-author { color: #a99cff; font-weight: 600; }
+.chat-row { display: flex; gap: 6px; }
+.chat-row .input { height: 34px; font-size: 13px; }
+.chat--room { width: min(560px, 100%); }
+
+.hint-keys { font-size: 11.5px; color: var(--muted); margin-right: 8px; }
+
+.participant-btn {
+  border: none; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 13px; padding: 2px 4px; border-radius: 6px;
+}
+.participant-btn:hover { background: rgba(255,255,255,0.08); color: var(--text); }
+.participant-btn.is-off { color: #ff8d99; }
+.participant-vol { width: 54px; }

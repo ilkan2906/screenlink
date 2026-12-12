@@ -16,6 +16,7 @@
   let preset = '1080p60';
   let viewers = new Map(); // vid -> { vid, nick, pc, stat, joined, offerSdp, chan, controlAllowed }
   const participants = new Map(); // vid -> { vid, nick } — все в комнате, включая голос-онли
+  const pendingAuth = new Map(); // vid -> { nonce, nick } — ждём ответ на пароль
   let sources = [];
   let statsTimer = null;
   let meterTimer = null;
@@ -319,16 +320,69 @@
     notify();
   }
 
+  async function sha256hex(text) {
+    const data = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
   async function onSignal(msg) {
     if (!msg || !msg.t) return;
+
+    if (msg.t === 'auth-reply') {
+      const pending = pendingAuth.get(msg.vid);
+      if (!pending) return;
+      // Повторные hello могли выдать несколько nonce — принимаем любой свежий.
+      let okProof = false;
+      for (const nonce of pending.nonces) {
+        const expected = await sha256hex(nonce + ':' + SL.settings.roomPassword);
+        if (msg.proof === expected) {
+          okProof = true;
+          break;
+        }
+      }
+      if (!okProof) {
+        signal.send({ t: 'denied', to: msg.vid }).catch(() => {});
+        return;
+      }
+      pendingAuth.delete(msg.vid);
+      participants.set(msg.vid, { vid: msg.vid, nick: pending.nick });
+      broadcastRoster();
+      if (sources.length) await addViewer(msg.vid, pending.nick);
+      return;
+    }
 
     if (msg.t === 'voice-offer' || msg.t === 'voice-answer') {
       await SL.Voice.handleSignal(msg);
       return;
     }
 
+    if (msg.t === 'chat') {
+      if (SL.App && SL.App.onChat) SL.App.onChat(msg);
+      return;
+    }
+
     if (msg.t === 'hello') {
       const nick = String(msg.nick || '').slice(0, 24) || 'Гость';
+
+      // Если у комнаты есть пароль — сначала проверяем доказательство знания пароля.
+      const password = String(SL.settings.roomPassword || '');
+      if (password) {
+        let pending = pendingAuth.get(msg.vid);
+        // Пока идёт проверка, не выдаём новый nonce на каждый повтор hello.
+        if (!pending || Date.now() - pending.at > 15000) {
+          const nonce = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+          pending = { nonces: [nonce], nick, at: Date.now() };
+          pendingAuth.set(msg.vid, pending);
+        } else {
+          pending.nick = nick;
+          if (pending.nonces.length > 3) pending.nonces.shift();
+        }
+        const last = pending.nonces[pending.nonces.length - 1];
+        signal.send({ t: 'auth', to: msg.vid, nonce: last }).catch(() => {});
+        return;
+      }
+
       participants.set(msg.vid, { vid: msg.vid, nick });
       broadcastRoster();
 
@@ -792,6 +846,38 @@
     },
 
     /** Начать демонстрацию в уже созданной комнате. */
+    /** Текст в чат комнаты (идёт через сигнализацию, не через медиаканал). */
+    async sendChat(text) {
+      if (!signal) return false;
+      const clean = String(text || '').slice(0, 400).trim();
+      if (!clean) return false;
+      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: SL.settings.nickname || 'Хост' });
+      return true;
+    },
+
+    /** Исключить участника из комнаты. */
+    kick(vid) {
+      if (!signal || !vid) return;
+      const v = viewers.get(vid);
+      if (v) {
+        try {
+          v.chan && v.chan.close();
+        } catch {
+          /* ignore */
+        }
+        try {
+          v.pc.close();
+        } catch {
+          /* ignore */
+        }
+        viewers.delete(vid);
+      }
+      participants.delete(vid);
+      signal.send({ t: 'kick', to: vid }).catch(() => {});
+      broadcastRoster(true);
+      notify();
+    },
+
     async startSharing(opts = {}) {
       if (!signal) throw new Error('комната не создана');
       if (sources.length) return this.applySources(opts);

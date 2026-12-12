@@ -25,6 +25,9 @@
   let chan = null;
   let controlState = 'none'; // none | requested | allowed | denied
   let roster = [];
+  let hostId = null;
+  let roomPassword = '';
+  let lastChallenge = null;
   let shareActive = false;
   let controlUiHooks = null;
 
@@ -207,6 +210,7 @@
   /* ── сигнализация ── */
 
   async function handleOffer(msg) {
+    hostId = msg.from || hostId;
     descriptors = Array.isArray(msg.tracks) ? msg.tracks : [];
     hostName = msg.host || 'Хост';
     hasAudio = !!msg.system || !!msg.mic;
@@ -288,15 +292,55 @@
     }, 16000);
   }
 
+  async function sha256hex(text) {
+    const data = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function answerChallenge() {
+    if (!lastChallenge || !signal) return;
+    const { nonce, from } = lastChallenge;
+    const proof = await sha256hex(nonce + ':' + (roomPassword || ''));
+    await signal.send({ t: 'auth-reply', to: from, vid: selfId, proof });
+  }
+
   async function onSignal(msg) {
     if (!msg || !msg.t) return;
+
+    if (msg.t === 'auth') {
+      hostId = msg.from || hostId;
+      lastChallenge = { nonce: msg.nonce, from: msg.from };
+      if (!roomPassword) {
+        if (SL.App && SL.App.onNeedPassword) SL.App.onNeedPassword();
+        return;
+      }
+      await answerChallenge();
+      return;
+    }
+
+    if (msg.t === 'denied') {
+      SL.App.onViewerClosed('Неверный пароль комнаты');
+      return;
+    }
 
     if (msg.t === 'voice-offer' || msg.t === 'voice-answer') {
       await SL.Voice.handleSignal(msg);
       return;
     }
 
+    if (msg.t === 'chat') {
+      if (SL.App && SL.App.onChat) SL.App.onChat(msg);
+      return;
+    }
+
+    if (msg.t === 'kick') {
+      SL.App.onViewerClosed('Хост исключил тебя из комнаты');
+      return;
+    }
+
     if (msg.t === 'roster') {
+      hostId = msg.from || hostId;
       roster = Array.isArray(msg.peers) ? msg.peers : [];
       if (SL.debug) SL.log('[viewer] roster', roster.length, 'sharing', !!msg.sharing);
       if (timeoutTimer) {
@@ -364,7 +408,14 @@
       SL.App.onViewerStatus('Хост меняет источники, переподключаемся…');
       return;
     }
-    if (msg.t === 'bye') SL.App.onViewerClosed('Хост закрыл комнату');
+    if (msg.t === 'bye') {
+      // Выход другого участника не должен выкидывать из комнаты.
+      if (hostId && msg.from !== hostId) {
+        if (SL.debug) SL.log('[viewer] bye от участника', msg.from);
+        return;
+      }
+      SL.App.onViewerClosed('Хост закрыл комнату');
+    }
   }
 
   SL.Viewer = {
@@ -445,6 +496,14 @@
       sendInputEvents(events);
     },
 
+    async sendChat(text) {
+      if (!signal) return false;
+      const clean = String(text || '').slice(0, 400).trim();
+      if (!clean) return false;
+      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: SL.settings.nickname || 'Гость' });
+      return true;
+    },
+
     async enableMic(deviceId) {
       await SL.Voice.enableMic(deviceId);
       if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
@@ -456,6 +515,15 @@
       SL.Voice.setMuted(!SL.Voice.muted);
       if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
       return SL.Voice.muted;
+    },
+
+    /** Пароль комнаты (если хост его задал). */
+    setPassword(pw) {
+      roomPassword = String(pw || '');
+    },
+
+    async retryPassword() {
+      await answerChallenge();
     },
 
     async join(rawCode, nick) {
@@ -488,6 +556,7 @@
     },
 
     leave() {
+      lastChallenge = null;
       stopStats();
       stopHello();
       try {

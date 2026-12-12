@@ -8,6 +8,9 @@ const DEFAULTS = {
   preset: '1080p60',
   shareAudio: true,
   noiseLevel: 'medium',
+  pttEnabled: true,
+  sounds: false,
+  roomPassword: '',
   customBitrateMbps: null,
   signaling: {
     server: 'https://ntfy.sh',

@@ -32,7 +32,7 @@
       vid,
       pc,
       audioEl: null,
-      volume: 1,
+      volume: 0.7,
       level: 0,
       ctx: null,
       analyser: null,

@@ -29,7 +29,8 @@ const isUiShot = argv.includes('--uishot');
 const isE2EWeb = argv.includes('--e2e-web');
 const isE2EVoice = argv.includes('--e2e-voice');
 const isSmoke = argv.includes('--smoke');
-const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke;
+const isE2EAuth = argv.includes('--e2e-auth');
+const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth;
 
 const SRC_TYPES = ['screen', 'window'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -457,6 +458,48 @@ function waitLoaded(win) {
   });
 }
 
+async function runE2EAuth() {
+  const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  let code = 'PW';
+  for (let i = 0; i < 6; i++) code += ALPHA[Math.floor(Math.random() * ALPHA.length)];
+
+  const hostWin = createWindow({ show: true, x: 40, y: 20, width: 520, height: 360, title: 'pw host', query: { debug: '1' } });
+  const badWin = createWindow({ show: true, x: 600, y: 20, width: 460, height: 320, title: 'pw wrong', query: { debug: '1' } });
+  const goodWin = createWindow({ show: true, x: 600, y: 360, width: 460, height: 320, title: 'pw right', query: { debug: '1' } });
+  await Promise.all([waitLoaded(hostWin), waitLoaded(badWin), waitLoaded(goodWin)]);
+  await sleep(500);
+
+  const js = (win, expr) => win.webContents.executeJavaScript(expr, true).catch((e) => ({ error: String((e && e.message) || e) }));
+  const out = { ok: false, code };
+
+  try {
+    out.room = await js(hostWin, `SL.test.startRoomWithPassword(${JSON.stringify(code)}, '1234')`);
+    await sleep(1000);
+    out.bad = await js(badWin, `SL.test.joinWithPassword(${JSON.stringify(code)}, 'wrong')`);
+    await sleep(3000);
+    out.badActive = await js(badWin, 'SL.Viewer.active');
+    out.badStatus = await js(badWin, "document.querySelector('#join-status').textContent");
+    out.hostAfterBad = await js(hostWin, 'SL.test.roomSnapshot()');
+
+    out.good = await js(goodWin, `SL.test.joinWithPassword(${JSON.stringify(code)}, '1234')`);
+    await sleep(3000);
+    out.hostAfterGood = await js(hostWin, 'SL.test.roomSnapshot()');
+    out.goodActive = await js(goodWin, 'SL.Viewer.active');
+
+    out.ok = !!(
+      out.bad && out.bad.active === false &&
+      /парол/i.test(out.badStatus || '') &&
+      out.hostAfterBad && out.hostAfterBad.participants.length === 1 &&
+      out.good && out.good.active === true &&
+      out.hostAfterGood && out.hostAfterGood.participants.length === 2 &&
+      out.goodActive === true
+    );
+  } catch (err) {
+    out.error = String((err && err.message) || err);
+  }
+  finishTest('e2e-auth', out);
+}
+
 async function runSmoke(win) {
   // Проверка «приложение вообще запускается»: файлы на месте, скрипты загрузились.
   await waitLoaded(win);
@@ -570,6 +613,11 @@ async function runE2EVoice() {
     await sleep(8000);
 
     out.noise = await js(v1, 'SL.Voice.stats().noise');
+    out.chatSent = await js(hostWin, 'SL.test.sendChatTest("проверка чата")');
+    await sleep(2500);
+    out.chatV1 = await js(v1, 'SL.test.chatLog()');
+    out.chatV2 = await js(v2, 'SL.test.chatLog()');
+
     out.masterMuteOff = await js(v1, 'SL.test.masterMute()');
     await sleep(1200);
     out.masterMuteOn = await js(v1, 'SL.test.masterMute()');
@@ -582,12 +630,19 @@ async function runE2EVoice() {
     // Демонстрация включается уже внутри живой комнаты.
     out.share = await js(hostWin, 'SL.test.startSharingInRoom()');
     await sleep(6000);
+    out.hostShareUi = await js(hostWin, 'SL.test.hostShareUi()');
+    await sleep(1500);
+    await shot(hostWin, 'voice-host-sharing');
     out.afterShare1 = await js(v1, 'SL.test.roomSnapshot()');
     out.afterShare2 = await js(v2, 'SL.test.roomSnapshot()');
     out.shareStats = await js(hostWin, 'SL.test.hostStats()');
     await shot(v1, 'voice-with-video');
 
     // И выключается — комната остаётся.
+    out.kick = await js(hostWin, 'SL.test.kickGuest()');
+    await sleep(2500);
+    out.afterKickHost = await js(hostWin, 'SL.test.roomSnapshot()');
+
     out.stopShare = await js(hostWin, 'SL.test.stopSharingRoom()');
     await sleep(4000);
     out.afterStop1 = await js(v1, 'SL.test.roomSnapshot()');
@@ -609,6 +664,10 @@ async function runE2EVoice() {
       out.afterStop1 && out.afterStop1.videos === 0 && out.afterStop1.voiceRoomHidden === false &&
       out.afterStop1.voice.peers.every((p) => p.state === 'connected') &&
       out.noise && out.noise.active === true && out.noise.level === 'medium' &&
+      out.chatV1 && out.chatV1.some((line) => line.includes('проверка чата')) &&
+      out.chatV2 && out.chatV2.some((line) => line.includes('проверка чата')) &&
+      out.kick && out.kick.ok === true &&
+      out.afterKickHost && out.afterKickHost.participants.length === 2 &&
       out.masterMuteOff && out.masterMuteOff.masterMuted === true && out.masterMuteOff.micMuted === true &&
       out.masterMuteOn && out.masterMuteOn.masterMuted === false &&
       out.afterStop2 && out.afterStop2.videos === 0
@@ -936,6 +995,11 @@ app.whenReady().then(async () => {
 
   if (isE2EVoice) {
     runE2EVoice();
+    return;
+  }
+
+  if (isE2EAuth) {
+    runE2EAuth();
     return;
   }
 
