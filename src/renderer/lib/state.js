@@ -23,6 +23,7 @@
     pttEnabled: true,
     sounds: false,
     roomPassword: '',
+  requireApproval: false,
     customBitrateMbps: null,
     signaling: { server: 'https://ntfy.sh' },
   };

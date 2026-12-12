@@ -2,15 +2,15 @@
 
 :root {
   color-scheme: dark;
-  --bg: #080a10;
-  --panel: #11151f;
-  --panel-2: #161c29;
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.14);
-  --text: #e9edf6;
-  --muted: #8b95aa;
-  --accent: #7c5cff;
-  --accent-2: #3ea8ff;
+  --bg: #1e1f22;          /* фон приложения */
+  --panel: #2b2d31;       /* сайдбар */
+  --panel-2: #313338;     /* карточки */
+  --line: rgba(255, 255, 255, 0.06);
+  --line-strong: rgba(255, 255, 255, 0.12);
+  --text: #f2f3f5;
+  --muted: #949ba4;
+  --accent: #5865f2;      /* blurple */
+  --accent-2: #4752c4;
   --ok: #2fd39a;
   --warn: #ffb020;
   --danger: #ff5f70;
@@ -45,9 +45,7 @@ body::before {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(900px 420px at 12% -8%, rgba(124, 92, 255, 0.22), transparent 70%),
-    radial-gradient(760px 380px at 92% 4%, rgba(62, 168, 255, 0.14), transparent 72%);
+  background: none;
   z-index: 0;
 }
 
@@ -1748,3 +1746,180 @@ select.input:focus option:checked {
 .participant-btn:hover { background: rgba(255,255,255,0.08); color: var(--text); }
 .participant-btn.is-off { color: #ff8d99; }
 .participant-vol { width: 54px; }
+
+/* ─────────── Discord-подобная комната: сайдбар + центр + чат ─────────── */
+
+.room {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 300px;
+  height: 100%;
+  min-height: 0;
+}
+
+.room.no-chat { grid-template-columns: 260px minmax(0, 1fr) 0; }
+.room.no-chat .room-chat { display: none; }
+
+.room-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  border-right: 1px solid rgba(0, 0, 0, 0.32);
+}
+
+.room-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.28);
+  font-weight: 650;
+}
+
+.room-head .ic { color: var(--muted); }
+
+.room-code-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 1.5px;
+  color: #dbdee1;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.room-side-scroll { flex: 1; overflow: auto; padding: 10px; }
+
+.room-section-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--muted);
+  font-weight: 700;
+  padding: 10px 4px 6px;
+}
+
+.room-main {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+
+.room-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.room-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  border-left: 1px solid rgba(0, 0, 0, 0.32);
+}
+
+.room-chat-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.28);
+  font-weight: 650;
+  font-size: 13.5px;
+}
+
+.room-chat .chat { flex: 1; max-height: none; padding: 10px; margin: 0; }
+.room-chat .chat-row { padding: 10px; border-top: 1px solid rgba(0, 0, 0, 0.28); }
+
+.room-userbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #232428;
+  border-top: 1px solid rgba(0, 0, 0, 0.3);
+}
+
+.room-userbar .participant-avatar { width: 32px; height: 32px; border-radius: 50%; }
+
+.room-userbar-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
+.room-userbar-name small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+
+.participants li {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.participants li:hover { background: rgba(255, 255, 255, 0.04); }
+
+.participants .participant-avatar { border-radius: 50%; width: 32px; height: 32px; }
+
+.btn--discord {
+  background: var(--accent);
+  border: none;
+  color: #fff;
+  box-shadow: none;
+}
+
+.btn--discord:hover:not(:disabled) { background: #4752c4; }
+
+.room .stage-voice, .room .voice-room {
+  position: absolute;
+  inset: 0;
+  background: #232428;
+}
+
+.reactions-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  background: #232428;
+  border-top: 1px solid rgba(0, 0, 0, 0.3);
+}
+
+.reaction-btn {
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+.reaction-btn:hover { background: rgba(255,255,255,0.08); }
+
+.reaction-float {
+  position: absolute;
+  bottom: 12%;
+  font-size: 42px;
+  pointer-events: none;
+  animation: floatUp 2.4s ease-out forwards;
+  z-index: 6;
+}
+
+@keyframes floatUp {
+  0% { transform: translateY(0) scale(0.8); opacity: 0; }
+  15% { opacity: 1; transform: translateY(-10px) scale(1); }
+  100% { transform: translateY(-220px) scale(1.15); opacity: 0; }
+}
+
+@media (max-width: 1100px) {
+  .room { grid-template-columns: 220px minmax(0, 1fr) 260px; }
+}
+
+@media (max-width: 860px) {
+  .room, .room.no-chat { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .room-side { max-height: 42vh; border-right: none; border-bottom: 1px solid rgba(0,0,0,0.32); }
+  .room-chat { display: none; }
+}
+
+.chat-img { display: block; max-width: 100%; max-height: 170px; border-radius: 8px; margin-top: 4px; cursor: zoom-in; }
+.chat li { word-break: break-word; }

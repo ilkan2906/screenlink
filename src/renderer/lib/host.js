@@ -16,7 +16,8 @@
   let preset = '1080p60';
   let viewers = new Map(); // vid -> { vid, nick, pc, stat, joined, offerSdp, chan, controlAllowed }
   const participants = new Map(); // vid -> { vid, nick } — все в комнате, включая голос-онли
-  const pendingAuth = new Map(); // vid -> { nonce, nick } — ждём ответ на пароль
+  const pendingAuth = new Map(); // vid -> { nonces, nick } — ждём ответ на пароль
+  const waitingRoom = new Map(); // vid -> { nick, at } — просят войти
   let sources = [];
   let statsTimer = null;
   let meterTimer = null;
@@ -30,6 +31,7 @@
   let recChunks = [];
   let recStartedAt = 0;
   let recMime = '';
+  let mixCtx = null;
 
   const notify = () => {
     try {
@@ -247,6 +249,20 @@
     chan.onmessage = (event) => {
       const msg = parse(event.data);
       if (!msg || typeof msg !== 'object') return;
+
+      if (msg.t === 'shot') {
+        if (SL.App && SL.App.onShot) SL.App.onShot({ ...msg, from: v.vid, nick: v.nick });
+        // пересылаем остальным зрителям
+        for (const other of viewers.values()) {
+          if (other.vid === v.vid || !other.chan || other.chan.readyState !== 'open') continue;
+          try {
+            other.chan.send(JSON.stringify(msg));
+          } catch {
+            /* ignore */
+          }
+        }
+        return;
+      }
       if (msg.t === 'req') {
         SL.App.onControlRequest(v.vid, v.nick, (allow) => {
           v.controlAllowed = !!allow;
@@ -346,9 +362,11 @@
         return;
       }
       pendingAuth.delete(msg.vid);
-      participants.set(msg.vid, { vid: msg.vid, nick: pending.nick });
-      broadcastRoster();
-      if (sources.length) await addViewer(msg.vid, pending.nick);
+      if (SL.settings.requireApproval) {
+        requestJoin(msg.vid, pending.nick);
+        return;
+      }
+      await admit(msg.vid, pending.nick);
       return;
     }
 
@@ -359,6 +377,11 @@
 
     if (msg.t === 'chat') {
       if (SL.App && SL.App.onChat) SL.App.onChat(msg);
+      return;
+    }
+
+    if (msg.t === 'reaction') {
+      if (SL.App && SL.App.onReaction) SL.App.onReaction(msg);
       return;
     }
 
@@ -380,6 +403,16 @@
         }
         const last = pending.nonces[pending.nonces.length - 1];
         signal.send({ t: 'auth', to: msg.vid, nonce: last }).catch(() => {});
+        return;
+      }
+
+      if (SL.settings.requireApproval && !waitingRoom.has(msg.vid) && !participants.has(msg.vid)) {
+        requestJoin(msg.vid, nick);
+        return;
+      }
+      if (waitingRoom.has(msg.vid)) {
+        // повторный hello, пока хост не ответил — просто напоминаем
+        signal.send({ t: 'waiting', to: msg.vid }).catch(() => {});
         return;
       }
 
@@ -700,6 +733,29 @@
 
   /* ──────────────── комната и голос ──────────────── */
 
+  async function admit(vid, nick) {
+    participants.set(vid, { vid, nick });
+    broadcastRoster();
+    if (sources.length) await addViewer(vid, nick);
+  }
+
+  function requestJoin(vid, nick) {
+    waitingRoom.set(vid, { nick, at: Date.now() });
+    signal.send({ t: 'waiting', to: vid }).catch(() => {});
+    if (SL.App && SL.App.onJoinRequest) {
+      SL.App.onJoinRequest(vid, nick, async (allow) => {
+        if (!waitingRoom.has(vid)) return;
+        waitingRoom.delete(vid);
+        if (allow) {
+          await admit(vid, nick);
+        } else {
+          signal.send({ t: 'denied', to: vid, reason: 'approval' }).catch(() => {});
+        }
+        notify();
+      });
+    }
+  }
+
   function rosterList() {
     const me = { vid: selfId, nick: SL.settings.nickname || 'Хост', host: true };
     const others = Array.from(participants.values()).map((p) => ({ vid: p.vid, nick: p.nick, host: false }));
@@ -846,6 +902,28 @@
     },
 
     /** Начать демонстрацию в уже созданной комнате. */
+    /** Отправить скриншот зрителям (через каналы управления). */
+    sendShot(dataUrl) {
+      let sent = 0;
+      for (const v of viewers.values()) {
+        if (!v.chan || v.chan.readyState !== 'open') continue;
+        try {
+          v.chan.send(JSON.stringify({ t: 'shot', data: dataUrl, nick: SL.settings.nickname || 'Хост', at: Date.now() }));
+          sent += 1;
+        } catch {
+          /* ignore */
+        }
+      }
+      return sent;
+    },
+
+    /** Реакция (эмодзи), летит всем участникам. */
+    async sendReaction(emoji) {
+      if (!signal) return false;
+      await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: SL.settings.nickname || 'Хост' });
+      return true;
+    },
+
     /** Текст в чат комнаты (идёт через сигнализацию, не через медиаканал). */
     async sendChat(text) {
       if (!signal) return false;
@@ -1069,7 +1147,36 @@
       if (recorder) return this.stopRecording();
       const main = sources.find((s) => s.role === 'screen') || sources.find((s) => s.role === 'camera');
       if (!main) throw new Error('нечего записывать');
-      const audio = sources.filter((s) => s.track.kind === 'audio').map((s) => s.track);
+
+      // Микшируем звук системы, голоса собеседников и свой микрофон в одну дорожку.
+      const audioStreams = [];
+      const sysAudio = sources.filter((s) => s.role === 'system').map((s) => s.track);
+      if (sysAudio.length) audioStreams.push(new MediaStream(sysAudio));
+      try {
+        if (SL.Voice && SL.Voice.remoteStreams) audioStreams.push(...SL.Voice.remoteStreams());
+        const local = SL.Voice && SL.Voice.localStream && SL.Voice.localStream();
+        if (local) audioStreams.push(local);
+      } catch {
+        /* ignore */
+      }
+
+      let mixedAudio = null;
+      try {
+        if (audioStreams.length) {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const dest = ctx.createMediaStreamDestination();
+          for (const stream of audioStreams) {
+            const src = ctx.createMediaStreamSource(stream);
+            src.connect(dest);
+          }
+          mixCtx = ctx;
+          mixedAudio = dest.stream.getAudioTracks()[0];
+        }
+      } catch (err) {
+        console.warn('[host] audio mix failed', err && err.message);
+      }
+
+      const audio = mixedAudio ? [mixedAudio] : sources.filter((s) => s.track.kind === 'audio').map((s) => s.track);
       const recStream = new MediaStream([main.track, ...audio]);
       recMime = pickRecMime();
       const options = { videoBitsPerSecond: Math.round(presetTargetMbps() * 1e6) };
@@ -1095,7 +1202,7 @@
         notify();
       };
       recorder.start(1000);
-      SL.toast('Идёт запись демонстрации', 'ok', 2500);
+      SL.toast('Запись: экран + системный звук + голос', 'ok', 2800);
       notify();
       return true;
     },
@@ -1108,6 +1215,10 @@
         rec.stop();
       } catch {
         /* ignore */
+      }
+      if (mixCtx) {
+        mixCtx.close().catch(() => {});
+        mixCtx = null;
       }
       if (!silent) SL.toast('Запись остановлена, сохраняю…', 'info', 2500);
       notify();

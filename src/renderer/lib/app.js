@@ -9,6 +9,8 @@
   let chatLog = [];
   let knownPeers = new Map(); // vid -> nick, для уведомлений о входе/выходе
   let pttHeld = false;
+  let reactionsSeen = 0;
+  let autoApprove = false;
 
   async function grabFrame(media) {
     const video = document.createElement('video');
@@ -293,6 +295,44 @@
       }
     },
 
+    captureFrame() {
+      const video = (SL.Host.code ? $('#host-preview') : $('#remote-video')) || $('#remote-video');
+      if (!video || !video.videoWidth) return null;
+      const maxW = 1280;
+      const scale = Math.min(1, maxW / video.videoWidth);
+      const w = Math.round(video.videoWidth * scale);
+      const h = Math.round(video.videoHeight * scale);
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      try {
+        canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+        return canvas.toDataURL('image/jpeg', 0.7);
+      } catch {
+        return null;
+      }
+    },
+
+    async sendShot() {
+      const data = this.captureFrame();
+      if (!data) {
+        SL.toast('Нечего снимать: нет картинки', 'warn', 2600);
+        return;
+      }
+      const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
+      if (isOwner) SL.Host.sendShot(data);
+      else SL.Viewer.sendShot(data);
+      this.onShot({ nick: SL.settings.nickname || (isOwner ? 'Хост' : 'Гость'), data });
+      SL.toast('Скриншот отправлен в чат', 'ok', 2200);
+    },
+
+    onShot(msg) {
+      if (!msg || !msg.data) return;
+      chatLog.push({ nick: msg.nick || 'Гость', image: msg.data, at: Date.now() });
+      if (chatLog.length > 100) chatLog.shift();
+      this.renderChat();
+    },
+
     async sendChat(text, which) {
       const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
       const clean = String(text || '').trim();
@@ -306,6 +346,34 @@
       }
       const input = which === 'watch' ? $('#chat-input-watch') : $('#chat-input');
       if (input) input.value = '';
+    },
+
+    async sendReaction(emoji) {
+      const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
+      try {
+        if (isOwner) await SL.Host.sendReaction(emoji);
+        else await SL.Viewer.sendReaction(emoji);
+      } catch {
+        /* ignore */
+      }
+      this.floatReaction(emoji, 'Ты');
+    },
+
+    onReaction(msg) {
+      this.floatReaction(String(msg.emoji || '👍'), msg.nick || 'Гость');
+    },
+
+    floatReaction(emoji, nick) {
+      reactionsSeen += 1;
+      const stage = SL.currentScreen === 'share' ? $('.room-stage') : $('.room-stage');
+      if (!stage) return;
+      const el = document.createElement('div');
+      el.className = 'reaction-float';
+      el.textContent = emoji;
+      el.style.left = 10 + Math.random() * 80 + '%';
+      el.title = nick;
+      stage.appendChild(el);
+      setTimeout(() => el.remove(), 2600);
     },
 
     onChat(msg) {
@@ -333,9 +401,18 @@
           const author = document.createElement('span');
           author.className = 'chat-author';
           author.textContent = item.nick + ': ';
-          const text = document.createElement('span');
-          text.textContent = item.text;
-          li.append(author, text);
+          li.appendChild(author);
+          if (item.image) {
+            const img = document.createElement('img');
+            img.className = 'chat-img';
+            img.src = item.image;
+            img.alt = 'скриншот';
+            li.appendChild(img);
+          } else {
+            const text = document.createElement('span');
+            text.textContent = item.text;
+            li.appendChild(text);
+          }
           box.appendChild(li);
         }
         box.scrollTop = box.scrollHeight;
@@ -495,13 +572,21 @@
       const micOn = !!(SL.Voice && SL.Voice.micOn);
       const muted = !!(SL.Voice && SL.Voice.muted);
       const label = !micOn ? 'Включить микрофон' : muted ? 'Микрофон выключен' : 'Микрофон включён';
-      for (const id of ['#btn-mic', '#btn-mic-watch', '#btn-mic-player']) {
+      for (const id of ['#btn-mic', '#btn-mic-watch']) {
         const btn = $(id);
         if (!btn) continue;
-        btn.textContent = label;
+        btn.title = label;
         btn.classList.toggle('is-mic-on', micOn && !muted);
         btn.classList.toggle('is-mic-muted', !micOn || muted);
       }
+      const playerBtn = $('#btn-mic-player');
+      if (playerBtn) {
+        playerBtn.textContent = label;
+        playerBtn.classList.toggle('is-mic-on', micOn && !muted);
+        playerBtn.classList.toggle('is-mic-muted', !micOn || muted);
+      }
+      const sub = isOwner ? $('#host-sub') : $('#watch-sub');
+      if (sub) sub.textContent = !micOn ? 'микрофон выключен' : muted ? 'микрофон выключен' : 'микрофон включён';
     },
 
     async toggleMic() {
@@ -527,6 +612,8 @@
         this.renderParticipants();
         return;
       }
+      const room = $('#watch-room');
+      if (room) room.hidden = false;
       const hasVideo = SL.Player.videoCount > 0;
       const voice = $('#voice-room');
       if (voice) voice.hidden = hasVideo;
@@ -575,6 +662,10 @@
       };
       wireChat('#chat-input', '#chat-send', 'share');
       wireChat('#chat-input-watch', '#chat-send-watch', 'watch');
+      const shotBtn = $('#chat-shot');
+      if (shotBtn) shotBtn.addEventListener('click', () => this.sendShot());
+      const shotBtn2 = $('#chat-shot-watch');
+      if (shotBtn2) shotBtn2.addEventListener('click', () => this.sendShot());
 
       $('#btn-stop-share').addEventListener('click', async () => {
         if (SL.Host.sharing) {
@@ -589,6 +680,16 @@
       });
 
       $('#btn-start-sharing').addEventListener('click', () => SL.Picker.open('new'));
+      for (const bar of ['#reactions-share', '#reactions-watch']) {
+        const el = $(bar);
+        if (!el) continue;
+        el.addEventListener('click', (e) => {
+          const btn = e.target.closest('.reaction-btn');
+          if (!btn) return;
+          this.sendReaction(btn.dataset.emoji);
+        });
+      }
+
       $('#btn-mic').addEventListener('click', () => this.toggleMic());
       $('#btn-master-mute').addEventListener('click', () => this.toggleMasterMute());
       $('#btn-voice-master').addEventListener('click', () => this.toggleMasterMute());
@@ -766,6 +867,42 @@
       }
 
       if (!host.sharing && SL.currentScreen === 'share') this.go('home');
+    },
+
+    /** Хост: кто-то просит войти в комнату. */
+    onJoinRequest(vid, nick, answer) {
+      if (autoApprove || new URLSearchParams(location.search).get('autoapprove') === '1') {
+        answer(true);
+        return;
+      }
+      const panel = $('#participants');
+      if (!panel) return;
+      const box = document.createElement('li');
+      box.className = 'control-ask';
+      const text = document.createElement('span');
+      text.textContent = nick + ' просит войти';
+      const yes = document.createElement('button');
+      yes.className = 'btn btn--tiny btn--discord';
+      yes.textContent = 'Впустить';
+      const no = document.createElement('button');
+      no.className = 'btn btn--tiny';
+      no.textContent = 'Нет';
+      yes.addEventListener('click', () => {
+        answer(true);
+        box.remove();
+        SL.toast(nick + ' в комнате', 'ok', 2400);
+      });
+      no.addEventListener('click', () => {
+        answer(false);
+        box.remove();
+      });
+      box.append(text, yes, no);
+      panel.prepend(box);
+      this.beep(760, 0.02, 0.08);
+    },
+
+    onViewerWaiting() {
+      this.onViewerStatus('Ожидаем подтверждения хоста…');
     },
 
     /** Хост спрашивает подтверждение на удалённое управление. */
@@ -972,6 +1109,8 @@
         return;
       }
       $('#join-box').hidden = true;
+      const room = $('#watch-room');
+      if (room) room.hidden = false;
       const voice = $('#voice-room');
       if (voice) voice.hidden = true;
       const player = $('#player');
@@ -1066,6 +1205,7 @@
           shareAudio: $('#set-audio').checked,
           noiseLevel: $('#set-noise').value,
           roomPassword: ($('#set-room-pass') || {}).value || '',
+          requireApproval: !!(($('#set-approve') || {}).checked),
           sounds: !!(($('#set-sounds') || {}).checked),
           pttEnabled: $('#set-ptt').checked,
           customBitrateMbps: bitrate,
@@ -1134,6 +1274,8 @@
       if (ptt) ptt.checked = SL.settings.pttEnabled !== false;
       const roomPass = $('#set-room-pass');
       if (roomPass) roomPass.value = SL.settings.roomPassword || '';
+      const appr = $('#set-approve');
+      if (appr) appr.checked = !!SL.settings.requireApproval;
       const snd = $('#set-sounds');
       if (snd) snd.checked = SL.settings.sounds === true;
       $('#set-tray').checked = SL.settings.closeToTray !== false;
@@ -1279,6 +1421,34 @@
       };
     },
 
+    async sendReactionTest(emoji) {
+      await SL.App.sendReaction(emoji || '👍');
+      return reactionsSeen;
+    },
+
+    async reactionsSeen() {
+      return reactionsSeen;
+    },
+
+    async recordToggleTest() {
+      await SL.Host.toggleRecording();
+      return SL.Host.recording;
+    },
+
+    async setAutoApprove(on) {
+      autoApprove = !!on;
+      return autoApprove;
+    },
+
+    async startRoomWithApproval(code) {
+      await SL.loadSettings();
+      await SL.saveSettings({ roomPassword: '', requireApproval: true });
+      const res = await SL.Host.start({ voiceOnly: true, code, preset: '720p30' });
+      SL.showScreen('share');
+      SL.App.renderHost();
+      return { ...res, approval: SL.settings.requireApproval };
+    },
+
     async roomUi() {
       return {
         voiceRoomVisible: $('#voice-room') ? !$('#voice-room').hidden : null,
@@ -1413,6 +1583,7 @@
       await new Promise((r) => setTimeout(r, 400));
       const qrSvg = $('#qr-canvas').querySelector('svg');
       $('#modal-qr').hidden = true;
+      await new Promise((r) => setTimeout(r, 400));
       return {
         screen: SL.currentScreen,
         code: $('#room-code').textContent,

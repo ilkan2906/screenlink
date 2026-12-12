@@ -376,6 +376,18 @@
       return peerList();
     },
 
+    /** Потоки собеседников (для микширования в запись). */
+    remoteStreams() {
+      return Array.from(peers.values())
+        .map((p) => p.audioEl && p.audioEl.srcObject)
+        .filter(Boolean);
+    },
+
+    /** Локальный микрофон как поток. */
+    localStream() {
+      return micTrack ? new MediaStream([micTrack]) : null;
+    },
+
     /** Байты входящего аудио по каждому пиру — для автотестов. */
     async traffic() {
       const out = {};

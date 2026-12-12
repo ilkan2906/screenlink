@@ -201,7 +201,12 @@
       } catch {
         return;
       }
-      if (!msg || msg.t !== 'allow') return;
+      if (!msg) return;
+      if (msg.t === 'shot') {
+        if (SL.App && SL.App.onShot) SL.App.onShot({ ...msg, nick: msg.nick || 'Хост' });
+        return;
+      }
+      if (msg.t !== 'allow') return;
       setControlState(msg.ok ? 'allowed' : 'denied');
     };
     chan.onclose = () => setControlState('none');
@@ -319,8 +324,13 @@
       return;
     }
 
+    if (msg.t === 'waiting') {
+      if (SL.App && SL.App.onViewerWaiting) SL.App.onViewerWaiting();
+      return;
+    }
+
     if (msg.t === 'denied') {
-      SL.App.onViewerClosed('Неверный пароль комнаты');
+      SL.App.onViewerClosed(msg.reason === 'approval' ? 'Хост отклонил вход в комнату' : 'Неверный пароль комнаты');
       return;
     }
 
@@ -331,6 +341,11 @@
 
     if (msg.t === 'chat') {
       if (SL.App && SL.App.onChat) SL.App.onChat(msg);
+      return;
+    }
+
+    if (msg.t === 'reaction') {
+      if (SL.App && SL.App.onReaction) SL.App.onReaction(msg);
       return;
     }
 
@@ -515,6 +530,23 @@
       SL.Voice.setMuted(!SL.Voice.muted);
       if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
       return SL.Voice.muted;
+    },
+
+    /** Скриншот хосту (и он перешлёт остальным). */
+    sendShot(dataUrl) {
+      if (!chan || chan.readyState !== 'open') return false;
+      try {
+        chan.send(JSON.stringify({ t: 'shot', data: dataUrl, nick: SL.settings.nickname || 'Гость', at: Date.now() }));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async sendReaction(emoji) {
+      if (!signal) return false;
+      await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: SL.settings.nickname || 'Гость' });
+      return true;
     },
 
     /** Пароль комнаты (если хост его задал). */

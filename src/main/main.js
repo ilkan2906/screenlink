@@ -486,13 +486,26 @@ async function runE2EAuth() {
     out.hostAfterGood = await js(hostWin, 'SL.test.roomSnapshot()');
     out.goodActive = await js(goodWin, 'SL.Viewer.active');
 
+    // ── Зал ожидания: без пароля, но с подтверждением хоста
+    const code2 = 'AP' + code.slice(2);
+    await js(hostWin, 'SL.test.setAutoApprove(true)');
+    out.room2 = await js(hostWin, `SL.test.startRoomWithApproval(${JSON.stringify(code2)})`);
+    await sleep(1200);
+    out.waitJoin = await js(goodWin, `SL.test.joinWithPassword(${JSON.stringify(code2)}, '')`);
+    await sleep(5000);
+    out.waitHost = await js(hostWin, 'SL.test.roomSnapshot()');
+    out.waitViewerParticipants = await js(goodWin, 'SL.Viewer.participants.length');
+
     out.ok = !!(
       out.bad && out.bad.active === false &&
       /парол/i.test(out.badStatus || '') &&
       out.hostAfterBad && out.hostAfterBad.participants.length === 1 &&
       out.good && out.good.active === true &&
       out.hostAfterGood && out.hostAfterGood.participants.length === 2 &&
-      out.goodActive === true
+      out.goodActive === true &&
+      out.room2 && out.room2.approval === true &&
+      out.waitHost && out.waitHost.participants.length === 2 &&
+      out.waitViewerParticipants === 2
     );
   } catch (err) {
     out.error = String((err && err.message) || err);
@@ -618,6 +631,19 @@ async function runE2EVoice() {
     out.chatV1 = await js(v1, 'SL.test.chatLog()');
     out.chatV2 = await js(v2, 'SL.test.chatLog()');
 
+    out.reactionSent = await js(hostWin, 'SL.test.sendReactionTest("👍")');
+    await sleep(1500);
+    out.reactionV1 = await js(v1, 'SL.test.reactionsSeen()');
+
+    out.recStart = await js(hostWin, 'SL.test.startSharingInRoom()');
+    await sleep(4000);
+    out.recOn = await js(hostWin, 'SL.test.recordToggleTest()');
+    await sleep(4000);
+    out.recOff = await js(hostWin, 'SL.test.recordToggleTest()');
+    await sleep(2500);
+    out.recordings = fs.readdirSync(dir).filter((f) => f.endsWith('.webm')).map((f) => fs.statSync(path.join(dir, f)).size);
+    out.stopShareEarly = await js(hostWin, 'SL.test.stopSharingRoom()');
+
     out.masterMuteOff = await js(v1, 'SL.test.masterMute()');
     await sleep(1200);
     out.masterMuteOn = await js(v1, 'SL.test.masterMute()');
@@ -665,6 +691,8 @@ async function runE2EVoice() {
       out.afterStop1.voice.peers.every((p) => p.state === 'connected') &&
       out.noise && out.noise.active === true && out.noise.level === 'medium' &&
       out.chatV1 && out.chatV1.some((line) => line.includes('проверка чата')) &&
+      out.reactionV1 > 0 &&
+      out.recordings && out.recordings.some((s) => s > 5000) &&
       out.chatV2 && out.chatV2.some((line) => line.includes('проверка чата')) &&
       out.kick && out.kick.ok === true &&
       out.afterKickHost && out.afterKickHost.participants.length === 2 &&
