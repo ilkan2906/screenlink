@@ -193,6 +193,7 @@
   }
 
   function dropViewer(vid) {
+    if (SL.log) SL.log('[host] drop viewer', vid);
     const v = viewers.get(vid);
     if (!v) return;
     viewers.delete(vid);
@@ -388,6 +389,7 @@
 
     if (msg.t === 'hello') {
       const nick = String(msg.nick || '').slice(0, 24) || 'Гость';
+      if (SL.log) SL.log('[host] hello from', msg.vid, nick);
 
       // Если у комнаты есть пароль — сначала проверяем доказательство знания пароля.
       const password = String(SL.settings.roomPassword || '');
@@ -467,6 +469,7 @@
     }
 
     if (msg.t === 'bye') {
+      if (SL.log) SL.log('[host] bye from', msg.vid, msg.nick || '');
       participants.delete(msg.vid);
       dropViewer(msg.vid);
       broadcastRoster();
@@ -735,6 +738,7 @@
   /* ──────────────── комната и голос ──────────────── */
 
   async function admit(vid, nick) {
+    if (SL.log) SL.log('[host] admit', vid, nick);
     participants.set(vid, { vid, nick });
     broadcastRoster();
     if (sources.length) await addViewer(vid, nick);
@@ -776,6 +780,7 @@
     } catch (err) {
       console.warn('[host] voice roster failed', err && err.message);
     }
+    if (SL.log) SL.log('[host] broadcast roster peers=' + peers.length + ' sharing=' + (sources.length > 0));
     signal
       .send({
         t: 'roster',
@@ -886,6 +891,7 @@
         throw new Error('нет связи с сервером сигнализации: ' + ((err && err.message) || err));
       }
 
+      if (SL.log) SL.log('[host] start room', code, 'voiceOnly=' + (sources.length === 0), 'name=' + roomName);
       startStats();
       startAdaptive();
 
@@ -1113,6 +1119,7 @@
     },
 
     stop() {
+      if (SL.log) SL.log('[host] stop room', code);
       if (recorder) this.stopRecording(true);
       if (signal) {
         const dying = signal;

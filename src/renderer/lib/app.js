@@ -1493,6 +1493,7 @@
     },
 
     onViewerClosed(message) {
+      if (SL.log) SL.log('[app] viewer closed:', message, 'code=' + (SL.Viewer.code || ''), 'hostId=' + (SL.Viewer.hostId || ''));
       SL.Viewer.leave();
       SL.Player.clear();
       const player = $('#player');
@@ -1506,11 +1507,24 @@
       box.innerHTML = '';
       const text = document.createElement('div');
       text.textContent = message;
-      const btn = document.createElement('button');
-      btn.className = 'btn btn--primary';
-      btn.textContent = 'В главное меню';
-      btn.addEventListener('click', () => this.go('home'));
-      box.append(text, btn);
+      const retry = document.createElement('button');
+      retry.className = 'btn btn--primary';
+      retry.textContent = 'Попробовать снова';
+      const code = SL.Viewer.code || this.currentCode();
+      retry.addEventListener('click', () => {
+        box.hidden = true;
+        if (code) {
+          $('#join-code').value = SL.formatCode(code);
+          this.joinFromUi();
+        } else {
+          this.go('watch');
+        }
+      });
+      const home = document.createElement('button');
+      home.className = 'btn';
+      home.textContent = 'В главное меню';
+      home.addEventListener('click', () => this.go('home'));
+      box.append(text, retry, home);
     },
 
     renderViewerStats() {
@@ -1711,6 +1725,14 @@
       $('#set-turn-url').value = turn.url || '';
       $('#set-turn-user').value = turn.username || '';
       $('#set-turn-pass').value = turn.credential || '';
+
+      window.sl
+        .logsPath()
+        .then((p) => {
+          const el = $('#logs-path');
+          if (el) el.textContent = p;
+        })
+        .catch(() => {});
 
       const info = $('#settings-info');
       info.textContent = `ScreenLink ${SL.info.version} · Electron ${SL.info.electron || '?'} · ${

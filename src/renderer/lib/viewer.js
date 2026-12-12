@@ -359,7 +359,7 @@
       hostId = msg.from || hostId;
       if (msg.room && msg.room.name) roomName = String(msg.room.name).slice(0, 40);
       roster = Array.isArray(msg.peers) ? msg.peers : [];
-      if (SL.debug) SL.log('[viewer] roster', roster.length, 'sharing', !!msg.sharing);
+      if (SL.log) SL.log('[viewer] roster', roster.length, 'sharing', !!msg.sharing, 'hostId', hostId);
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
         timeoutTimer = null;
@@ -409,6 +409,7 @@
       return;
     }
     if (msg.t === 'restart') {
+      if (SL.log) SL.log('[viewer] restart from host');
       // Хост меняет набор источников — соединение пересоздаётся.
       if (pc) {
         try {
@@ -426,11 +427,11 @@
       return;
     }
     if (msg.t === 'bye') {
-      // Выход другого участника не должен выкидывать из комнаты.
-      if (hostId && msg.from !== hostId) {
-        if (SL.debug) SL.log('[viewer] bye от участника', msg.from);
-        return;
-      }
+      if (SL.log) SL.log('[viewer] bye from', msg.from, 'hostId', hostId);
+      // Если id хоста ещё неизвестен — не верим случайному bye (иначе выкидывает
+      // из-за выхода другого участника или старого сообщения).
+      if (!hostId) return;
+      if (msg.from !== hostId) return;
       SL.App.onViewerClosed('Хост закрыл комнату');
     }
   }
@@ -456,6 +457,9 @@
     },
     get selfId() {
       return selfId;
+    },
+    get hostId() {
+      return hostId;
     },
     get roomName() {
       return roomName;
@@ -580,6 +584,7 @@
         throw new Error('нет связи с сервером сигнализации: ' + ((err && err.message) || err));
       }
 
+      if (SL.log) SL.log('[viewer] join', code, 'selfId', selfId);
       SL.Voice.init({
         selfId,
         send: (m) => signal.send(m),

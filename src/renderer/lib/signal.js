@@ -65,6 +65,7 @@
         if (!msg || typeof msg !== 'object') return;
         if (msg.from === selfId) return;
         if (msg.to && msg.to !== selfId) return;
+        if (SL.log) SL.log('[sig] recv', msg.t, 'from', msg.from, '->', msg.to || '*');
         dbg('recv', msg.t, msg.from, '->', msg.to || '*', msg.sdp ? msg.sdp.length : '');
         if (msg.id) {
           if (state.seen.has(msg.id)) return;
@@ -281,6 +282,7 @@
         if (state.closed) throw new Error('сигнализация закрыта');
         const payload = { ...obj, from: selfId, id: randomId(10), ts: Date.now() };
         const packed = await SL.packMessage(payload);
+        if (SL.log) SL.log('[sig] send', obj.t, '->', obj.to || '*', 'len', packed.length);
         dbg('send', obj.t, 'to', obj.to || '*', 'len', packed.length);
         const task = async () => {
           if (packed.length <= MAX_TEXT) {

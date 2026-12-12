@@ -35,5 +35,8 @@ contextBridge.exposeInMainWorld('sl', {
   onDeepLink: (cb) => ipcRenderer.on('deeplink', (_e, code) => cb(code)),
 
   log: (...args) => ipcRenderer.send('app:log', args.map((a) => String(a))),
+  openLogs: () => ipcRenderer.invoke('logs:open'),
+  logsTail: (count) => ipcRenderer.invoke('logs:tail', count),
+  logsPath: () => ipcRenderer.invoke('logs:path'),
   testResult: (data) => ipcRenderer.send('test:result', data),
 });

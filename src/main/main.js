@@ -22,6 +22,36 @@ const input = require('./input');
 let mockSignal = null;
 let startMockNtfy = null;
 
+/* ── логи: пишем всё в userData/logs/app.log, чтобы можно было прислать и разобрать ── */
+const logState = { file: null, ready: false, lines: [] };
+
+function logPath() {
+  return path.join(app.getPath('userData'), 'logs', 'app.log');
+}
+
+function logLine(scope, ...parts) {
+  const text = parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join(' ');
+  const line = `[${new Date().toISOString()}] [${scope}] ${text}`;
+  logState.lines.push(line);
+  if (logState.lines.length > 600) logState.lines.shift();
+  try {
+    if (!logState.ready) {
+      const dir = path.dirname(logPath());
+      fs.mkdirSync(dir, { recursive: true });
+      // ротация: не даём файлу расти бесконечно
+      try {
+        if (fs.statSync(logPath()).size > 2 * 1024 * 1024) fs.renameSync(logPath(), logPath() + '.1');
+      } catch {
+        /* файла ещё нет */
+      }
+      logState.ready = true;
+    }
+    fs.appendFileSync(logPath(), line + '\n', 'utf8');
+  } catch {
+    /* диск недоступен — не падаем */
+  }
+}
+
 const argv = process.argv.slice(1);
 const isSelfTest = argv.includes('--selftest');
 const isE2E = argv.includes('--e2e');
@@ -418,8 +448,34 @@ function registerIpc() {
   ipcMain.on('app:log', (event, args) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const tag = win && win === mainWindow ? 'renderer' : 'renderer(aux)';
-    trace(`[${tag}]`, ...(Array.isArray(args) ? args : [args]));
+    logLine(tag, ...(Array.isArray(args) ? args : [args]));
   });
+
+  ipcMain.handle('logs:open', async () => {
+    const file = logPath();
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (!fs.existsSync(file)) fs.writeFileSync(file, '', 'utf8');
+      shell.showItemInFolder(file);
+      return { path: file };
+    } catch (err) {
+      return { error: String((err && err.message) || err), path: file };
+    }
+  });
+
+  ipcMain.handle('logs:tail', (_e, count) => {
+    try {
+      if (fs.existsSync(logPath())) {
+        const text = fs.readFileSync(logPath(), 'utf8').split('\n');
+        return text.slice(-Math.max(20, Math.min(400, Number(count) || 120))).join('\n');
+      }
+    } catch {
+      /* ignore */
+    }
+    return logState.lines.slice(-(Number(count) || 120)).join('\n');
+  });
+
+  ipcMain.handle('logs:path', () => logPath());
 
   ipcMain.on('test:result', (_e, data) => {
     console.log('TEST_MESSAGE', JSON.stringify(data));
@@ -447,6 +503,7 @@ function writeTestOutput(name, payload) {
 }
 
 function finishTest(name, payload) {
+  logLine('test', name, JSON.stringify(payload).slice(0, 400));
   writeTestOutput(name, payload);
   setTimeout(() => app.exit(payload && payload.ok ? 0 : 1), 300);
 }
@@ -1070,6 +1127,7 @@ app.whenReady().then(async () => {
       /* ignore */
     }
   }
+  logLine('main', 'start', app.getVersion(), 'testing=' + isTesting, 'electron=' + process.versions.electron);
   trace('ready, testing=', isTesting);
   installCaptureHandler(session.defaultSession);
   registerIpc();
