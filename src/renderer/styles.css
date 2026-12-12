@@ -2490,3 +2490,18 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
 .ov-zoom .icon-btn { width: 28px; height: 28px; }
 .ov-zoom .icon-btn .ic { width: 15px; height: 15px; }
 .ov-zoom .btn { min-width: 54px; font-variant-numeric: tabular-nums; }
+
+.turn-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  margin: 6px 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 173, 90, 0.45);
+  background: rgba(255, 173, 90, 0.12);
+  color: #ffd9a8;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.turn-warning b { color: #ffcf8a; }

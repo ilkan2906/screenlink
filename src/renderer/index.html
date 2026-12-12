@@ -360,6 +360,11 @@
 
           <aside class="dc-members">
             <div class="dc-members-head">Участники <span class="pill" id="viewer-count">0</span></div>
+            <div class="turn-warning" id="turn-warning" hidden>
+              <b>Нет прямого соединения (NAT)</b>
+              <span>Голос и демонстрация не пройдут без TURN-сервера.</span>
+              <button class="btn btn--tiny btn--discord" id="btn-turn-setup">Настроить TURN</button>
+            </div>
             <ul class="participants" id="participants">
               <li class="empty">В комнате только ты</li>
             </ul>
@@ -603,6 +608,11 @@
 
           <aside class="dc-members">
             <div class="dc-members-head">Участники</div>
+            <div class="turn-warning" id="turn-warning-viewer" hidden>
+              <b>Нет прямого соединения (NAT)</b>
+              <span>Голос и демонстрация не пройдут без TURN-сервера.</span>
+              <button class="btn btn--tiny btn--discord" id="btn-turn-setup-viewer">Настроить TURN</button>
+            </div>
             <div class="participants-grid" id="voice-participants"></div>
             <p class="panel-note" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
             <div class="sig-status" id="sig-status-viewer" hidden></div>
@@ -980,6 +990,7 @@
 
               <div class="field field--wide">
                 <button class="btn btn--ghost" id="btn-turn-check">Проверить TURN</button>
+                <button class="btn btn--ghost" id="btn-turn-open">Открыть Cloudflare</button>
                 <div class="panel-note" id="turn-status">Не проверялся</div>
               </div>
             </div>

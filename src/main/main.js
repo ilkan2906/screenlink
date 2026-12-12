@@ -826,6 +826,7 @@ async function runUiShot(win) {
     await sleep(400);
     result.layout = await win.webContents.executeJavaScript('SL.test.layoutProbe()', true);
     result.updateBtn = await win.webContents.executeJavaScript('SL.test.updateBtnTest()', true);
+    result.turnTest = await win.webContents.executeJavaScript('SL.test.turnTest()', true);
     await shot('ui-share');
 
     result.watch = await win.webContents.executeJavaScript('SL.test.uiWatch()', true);

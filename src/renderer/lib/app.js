@@ -1684,6 +1684,11 @@
       this.on('#btn-rail-add-watch', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
       this.on('#btn-voice-diag-viewer', 'click', () => this.showVoiceDiag(true));
       this.on('#btn-turn-check', 'click', () => this.checkTurn());
+      this.on('#btn-turn-open', 'click', () =>
+        window.sl.openExternal('https://dash.cloudflare.com/?to=/:account/realtime/turn-keys'),
+      );
+      this.on('#btn-turn-setup', 'click', () => this.openTurnSettings());
+      this.on('#btn-turn-setup-viewer', 'click', () => this.openTurnSettings());
       this.on('#set-turn-provider', 'change', () => this.renderTurnUi());
       this.on('#btn-back-home', 'click', () => this.go('home'));
 
@@ -2104,6 +2109,24 @@
       } catch (err) {
         if (view) view.textContent = 'Не удалось прочитать логи: ' + ((err && err.message) || err);
       }
+    },
+
+    /** Открыть настройки сразу на разделе TURN. */
+    async openTurnSettings() {
+      await this.openSettings();
+      const sel = $('#set-turn-provider');
+      if (sel && (sel.value === 'none' || !sel.value)) {
+        sel.value = 'cloudflare';
+        this.renderTurnUi();
+      }
+      const box = $('#set-turn-keyid');
+      const parent = box && box.closest('details');
+      if (parent) parent.open = true;
+      if (box) {
+        box.scrollIntoView({ block: 'center' });
+        box.focus();
+      }
+      SL.toast('Вставь Cloudflare TURN Key ID и API Token, затем нажми «Проверить TURN»', 'info', 7000);
     },
 
     openSettings() {
@@ -2587,6 +2610,19 @@
       if (input) input.value = SL.formatCode(code);
       const res = await SL.App.checkRoom();
       return { res: res || null, text: ($('#join-status') || {}).textContent || '' };
+    },
+
+    async turnTest() {
+      const status = () => (($('#turn-status') || {}).textContent) || '';
+      const r1 = await SL.App.checkTurn();
+      const s1 = status();
+      const prev = JSON.parse(JSON.stringify(SL.settings.turn || {}));
+      await SL.saveSettings({ turn: { provider: 'cloudflare', keyId: 'fake-key', apiToken: 'fake-token', url: '', username: '', credential: '' } });
+      const r2 = await SL.App.refreshTurn(true);
+      const r3 = await SL.App.checkTurn();
+      const s3 = status();
+      await SL.saveSettings({ turn: prev });
+      return { noTurn: r1, noTurnStatus: s1, cf: r2, cfCheck: r3, cfStatus: s3 };
     },
 
     async updateBtnTest() {

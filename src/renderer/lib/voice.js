@@ -51,6 +51,7 @@
     pc.onconnectionstatechange = () => {
       entry.connected = pc.connectionState === 'connected';
       if (SL.log) SL.log('[voice] peer', vid, 'conn=' + pc.connectionState, 'ice=' + pc.iceConnectionState);
+      if (pc.connectionState === 'connected' && SL.App && SL.App.hideTurnWarning) SL.App.hideTurnWarning();
       if (pc.connectionState === 'failed') {
         if (SL.log) SL.log('[voice] peer', vid, 'FAILED — нужен TURN');
         // Пробуем перезапустить ICE: иногда помогает при смене сети.
@@ -198,6 +199,7 @@
   async function callPeer(vid, iceRestart) {
     const entry = peers.get(vid) || makeRemoteEntry(vid, true);
     if (entry.pc.signalingState !== 'stable') return;
+    entry.lastCall = Date.now();
     try {
       const offer = await entry.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
       await entry.pc.setLocalDescription(offer);
@@ -298,6 +300,13 @@
         if (!list.some((p) => p.vid === vid)) closePeer(vid);
       }
       for (const peer of list) {
+        const entry = peers.get(peer.vid);
+        // Уже договариваемся или соединение живое — новый оффер только всё сломает.
+        if (entry) {
+          const st = entry.pc.connectionState;
+          if (st === 'connected' || st === 'connecting' || entry.pc.currentRemoteDescription) continue;
+          if (Date.now() - (entry.lastCall || 0) < 5000) continue;
+        }
         if (String(selfId) < String(peer.vid)) {
           callPeer(peer.vid).catch(() => {});
         }
