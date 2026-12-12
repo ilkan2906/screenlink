@@ -18,9 +18,9 @@ const fs = require('node:fs');
 const settings = require('./settings');
 const updater = require('./updater');
 const input = require('./input');
-const { startMockNtfy } = require('../../tools/mock-ntfy');
 
 let mockSignal = null;
+let startMockNtfy = null;
 
 const argv = process.argv.slice(1);
 const isSelfTest = argv.includes('--selftest');
@@ -28,7 +28,8 @@ const isE2E = argv.includes('--e2e');
 const isUiShot = argv.includes('--uishot');
 const isE2EWeb = argv.includes('--e2e-web');
 const isE2EVoice = argv.includes('--e2e-voice');
-const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice;
+const isSmoke = argv.includes('--smoke');
+const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke;
 
 const SRC_TYPES = ['screen', 'window'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -456,6 +457,20 @@ function waitLoaded(win) {
   });
 }
 
+async function runSmoke(win) {
+  // Проверка «приложение вообще запускается»: файлы на месте, скрипты загрузились.
+  await waitLoaded(win);
+  await sleep(1200);
+  const res = await win.webContents
+    .executeJavaScript(
+      `({ sl: typeof window.SL === 'object', app: !!(window.SL && window.SL.App), voice: !!(window.SL && window.SL.Voice), player: !!(window.SL && window.SL.Player), search: location.search })`,
+      true,
+    )
+    .catch((err) => ({ error: String((err && err.message) || err) }));
+  const ok = !!(res && res.sl && res.app && res.voice && res.player);
+  finishTest('smoke', { ok, ...res });
+}
+
 async function runSelfTest(win) {
   trace('selftest: page loaded');
   await sleep(1200);
@@ -867,6 +882,7 @@ app.whenReady().then(async () => {
   registerProtocol();
   if (isTesting) {
     try {
+      ({ startMockNtfy } = require('../../tools/mock-ntfy'));
       mockSignal = await startMockNtfy(0);
       trace('mock signaling:', mockSignal.url);
     } catch (err) {
@@ -886,6 +902,12 @@ app.whenReady().then(async () => {
   trace('ready, testing=', isTesting);
   installCaptureHandler(session.defaultSession);
   registerIpc();
+
+  if (isSmoke) {
+    const win = createWindow({ show: false });
+    win.webContents.once('did-finish-load', () => runSmoke(win));
+    return;
+  }
 
   if (isSelfTest) {
     const win = createWindow({ show: false });

@@ -43,3 +43,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # macOS: подпись/нотаризация не настроены, сборка без них.
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      # Собранное приложение должно хотя бы запускаться: ловит забытые файлы/require.
+      - name: Smoke test packaged app (Windows)
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $exe = "dist\win-unpacked\ScreenLink.exe"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--smoke" -PassThru -NoNewWindow
+          if (-not $proc.WaitForExit(90000)) {
+            $proc.Kill()
+            throw "smoke: приложение не завершилось по таймауту"
+          }
+          if ($proc.ExitCode -ne 0) { throw "smoke: приложение упало (exit $($proc.ExitCode))" }
