@@ -1666,6 +1666,8 @@
       this.on('#chan-invite', 'click', () => { const b = $('#btn-invite'); if (b) b.click(); });
       this.on('#chan-diag', 'click', () => this.showVoiceDiag());
       this.on('#chan-clear', 'click', () => this.clearRoomChat());
+      this.on('#btn-diag-head', 'click', () => this.showVoiceDiag());
+      this.on('#btn-clear-chat', 'click', () => this.clearRoomChat());
       this.on('#btn-user-settings', 'click', () => this.openSettings());
       this.on('#btn-rail-home', 'click', () => { this.leaveRoom(); this.go('home'); });
       this.on('#btn-rail-add', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
@@ -1675,6 +1677,8 @@
       this.on('#chan-invite-watch', 'click', () => { const b = $('#btn-invite-watch'); if (b) b.click(); });
       this.on('#chan-diag-watch', 'click', () => this.showVoiceDiag(true));
       this.on('#chan-clear-watch', 'click', () => this.clearRoomChat());
+      this.on('#btn-diag-head-watch', 'click', () => this.showVoiceDiag(true));
+      this.on('#btn-clear-chat-watch', 'click', () => this.clearRoomChat());
       this.on('#btn-user-settings-watch', 'click', () => this.openSettings());
       this.on('#btn-rail-home-watch', 'click', () => { this.leaveRoom(); this.go('home'); });
       this.on('#btn-rail-add-watch', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
@@ -2576,6 +2580,30 @@
       }
       out.overlaps = overlaps;
       out.window = { w: innerWidth, h: innerHeight };
+      const ub = document.querySelector('#share-room .room-userbar');
+      out.userbar = ub
+        ? {
+            w: Math.round(ub.getBoundingClientRect().width),
+            clipped: ub.scrollWidth > ub.clientWidth + 1,
+            kids: Array.from(ub.children).map((c) => Math.round(c.getBoundingClientRect().right - ub.getBoundingClientRect().right)),
+          }
+        : null;
+      const ctl = document.querySelector('#share-room .room-controls');
+      out.controls = ctl
+        ? {
+            w: Math.round(ctl.getBoundingClientRect().width),
+            sw: ctl.scrollWidth,
+            cw: ctl.clientWidth,
+            kids: Array.from(ctl.children).map((c) => ({
+              id: c.id,
+              w: Math.round(c.getBoundingClientRect().width),
+              right: Math.round(c.getBoundingClientRect().right),
+            })),
+            clipped: ctl.scrollWidth > ctl.clientWidth + 1,
+          }
+        : null;
+      const roomEl = document.querySelector('#share-room');
+      out.roomOverflowX = roomEl ? roomEl.scrollWidth - roomEl.clientWidth : 0;
       out.labelsVisible = Array.from(document.querySelectorAll('#share-room .ctl-btn span')).filter(
         (e) => e.offsetParent !== null,
       ).length;

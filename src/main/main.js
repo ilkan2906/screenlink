@@ -61,9 +61,12 @@ const isE2EVoice = argv.includes('--e2e-voice');
 const isSmoke = argv.includes('--smoke');
 const isE2EAuth = argv.includes('--e2e-auth');
 const isE2ERooms = argv.includes('--e2e-rooms');
+const isLayoutCheck = argv.includes('--layout-check');
+const isIceProbe = argv.includes('--ice-probe');
 const isProbe = argv.includes('--probe');
 const noMock = argv.includes('--no-mock');
-const isTesting = isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth || isE2ERooms || isProbe;
+const isTesting =
+  isSelfTest || isE2E || isUiShot || isE2EWeb || isE2EVoice || isSmoke || isE2EAuth || isE2ERooms || isProbe || isLayoutCheck || isIceProbe;
 
 const SRC_TYPES = ['screen', 'window'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -258,8 +261,8 @@ function createWindow(opts = {}) {
     height: opts.height || 760,
     x: opts.x,
     y: opts.y,
-    minWidth: 880,
-    minHeight: 620,
+    minWidth: 720,
+    minHeight: 520,
     show: opts.show === undefined ? false : opts.show,
     backgroundColor: '#0a0c12',
     autoHideMenuBar: true,
@@ -599,6 +602,44 @@ async function runProbe() {
     .executeJavaScript('SL.test.buttonsProbe()', true)
     .catch((e) => ({ error: String((e && e.message) || e) }));
   finishTest('probe', out);
+}
+
+/** Проверка адаптивности: комната при разных размерах окна без наездов. */
+async function runLayoutCheck() {
+  const sizes = [
+    [1600, 900],
+    [1366, 768],
+    [1200, 760],
+    [1024, 700],
+    [900, 640],
+    [760, 560],
+  ];
+  const win = createWindow({ show: true, x: 20, y: 20, width: 1280, height: 800, title: 'layout', query: { debug: '1' } });
+  const out = { ok: false, results: [] };
+  try {
+    await waitLoaded(win);
+    await sleep(800);
+    await win.webContents.executeJavaScript('SL.test.createRoomTest("Раскладка")', true);
+    await sleep(900);
+
+    win.setResizable(true);
+    for (const [w, hh] of sizes) {
+      try {
+        win.setContentSize(w, hh);
+      } catch (err) {
+        trace('setContentSize failed', String((err && err.message) || err));
+      }
+      await sleep(500);
+      const r = await win.webContents.executeJavaScript('SL.test.layoutProbe()', true).catch((e) => ({ error: String(e) }));
+      out.results.push({ size: w + '×' + hh, ...r });
+    }
+    out.ok = out.results.every(
+      (r) => !r.error && r.overlaps && r.overlaps.length === 0 && !r.roomOverflowX && !(r.userbar && r.userbar.clipped) && !(r.controls && r.controls.clipped),
+    );
+  } catch (err) {
+    out.error = String((err && err.message) || err);
+  }
+  finishTest('layout-check', out);
 }
 
 async function runE2ERooms() {
@@ -1271,6 +1312,16 @@ app.whenReady().then(async () => {
 
   if (isE2ERooms) {
     runE2ERooms();
+    return;
+  }
+
+  if (isLayoutCheck) {
+    runLayoutCheck();
+    return;
+  }
+
+  if (isIceProbe) {
+    runIceProbe();
     return;
   }
 
