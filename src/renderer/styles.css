@@ -2199,3 +2199,12 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
 .p-badge { display: inline-flex; color: #ff9aa4; }
 .p-badge .ic { width: 13px; height: 13px; stroke-width: 2; }
 .p-badge--deaf { color: #ffcf8a; }
+
+.sig-status {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 11.5px; color: #8d8f9a;
+  padding: 4px 2px 2px;
+}
+.sig-status b { font-weight: 600; }
+.sig-status--warn { color: #ffcf8a; }
+.sig-status--bad { color: #ff9aa4; }

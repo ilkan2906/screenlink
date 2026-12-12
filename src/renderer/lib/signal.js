@@ -166,6 +166,7 @@
             clearTimeout(timer);
             conn.ws = ws;
             conn.attempts = 0;
+            if (SL.log) SL.log('[sig] server up', server);
             resolve(ws);
           });
           ws.addEventListener('message', (e) => onWsEvent(e.data, conn));
@@ -176,6 +177,7 @@
           ws.addEventListener('close', () => {
             clearTimeout(timer);
             conn.ws = null;
+            if (SL.log) SL.log('[sig] server down', server);
             if (!state.closed) scheduleReconnect(server);
           });
         });
@@ -316,6 +318,20 @@
         topic,
         server: servers[0],
         servers,
+        /** Состояние каждого сервера: ws / poll / offline. */
+        serverStates() {
+          return servers.map((url) => {
+            const conn = state.conns.get(url);
+            const mode = conn && conn.ws && conn.ws.readyState === 1 ? 'ws' : conn && conn.polling ? 'poll' : 'offline';
+            return { url, mode };
+          });
+        },
+        get onlineCount() {
+          return servers.filter((url) => {
+            const conn = state.conns.get(url);
+            return conn && conn.ws && conn.ws.readyState === 1;
+          }).length;
+        },
         selfId,
         get mode() {
           const anyWs = Array.from(state.conns.values()).some((c) => c.ws && c.ws.readyState === 1);

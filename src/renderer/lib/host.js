@@ -21,6 +21,7 @@
   const waitingRoom = new Map(); // vid -> { nick, at } — просят войти
   const peerStates = new Map(); // vid -> { mic, deaf }
   let lastSentState = '';
+  const peerVersions = new Map(); // vid -> версия приложения
   let sources = [];
   let statsTimer = null;
   let meterTimer = null;
@@ -403,7 +404,8 @@
 
     if (msg.t === 'hello') {
       const nick = String(msg.nick || '').slice(0, 24) || 'Гость';
-      if (SL.log) SL.log('[host] hello from', msg.vid, nick);
+      peerVersions.set(msg.vid, String(msg.ver || '?'));
+      if (SL.log) SL.log('[host] hello from', msg.vid, nick, 'ver=' + (msg.ver || '?'));
 
       // Если у комнаты есть пароль — сначала проверяем доказательство знания пароля.
       const password = String(SL.settings.roomPassword || '');
@@ -792,6 +794,7 @@
       vid: p.vid,
       nick: p.nick,
       host: false,
+      ver: peerVersions.get(p.vid) || '',
       ...(peerStates.get(p.vid) || { mic: 'off', deaf: false }),
     }));
     return [me, ...others];
@@ -818,6 +821,7 @@
         sharing: sources.length > 0,
         code,
         room: { name: roomName },
+        ver: SL.info ? SL.info.version : '',
         host: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
       })
       .catch(() => {});
@@ -874,6 +878,14 @@
     },
     get serverUrl() {
       return signal ? signal.server : '';
+    },
+    get signalState() {
+      if (!signal) return { online: 0, total: 0, servers: [] };
+      const servers = signal.serverStates ? signal.serverStates() : [];
+      return { online: signal.onlineCount || 0, total: servers.length, servers };
+    },
+    get peerVersions() {
+      return Array.from(peerVersions.entries()).map(([vid, ver]) => ({ vid, ver }));
     },
     get signalMode() {
       return signal ? signal.mode : 'off';

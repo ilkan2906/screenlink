@@ -801,7 +801,16 @@
     },
 
     /** Рендер участников комнаты (с индикаторами речи и громкостью). */
-    renderParticipants() {
+    renderParticipants(...args) {
+      try {
+        return this._renderParticipants(...args);
+      } catch (err) {
+        if (SL.log) SL.log('[app] renderParticipants failed', (err && err.message) || err);
+        return undefined;
+      }
+    },
+
+    _renderParticipants() {
       const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
       const roster = isOwner ? SL.Host.participants : SL.Viewer.participants;
       const localId = isOwner ? SL.Host.selfId : SL.Viewer.selfId;
@@ -871,12 +880,11 @@
             b.innerHTML = '<svg class="ic"><use href="#i-headphones-off"/></svg>';
             badges.appendChild(b);
           }
-          right.prepend(badges);
-
           const right = document.createElement('span');
           right.style.display = 'flex';
           right.style.alignItems = 'center';
           right.style.gap = '8px';
+          right.appendChild(badges);
           const lvl = document.createElement('span');
           lvl.className = 'participant-level';
           const fill = document.createElement('span');
@@ -984,7 +992,32 @@
     },
 
     /** Зритель: обновление состава комнаты. */
+    /** Индикатор сигнализации: сколько серверов на связи + версия собеседника. */
+    renderSignalStatus() {
+      const box = $('#sig-status');
+      if (!box) return;
+      const owner = SL.Host.voiceOnly || SL.Host.sharing;
+      const st = owner ? SL.Host.signalState : (SL.Viewer.active ? SL.Viewer.signalState : null);
+      if (!st || !st.total) {
+        box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      const myVer = (SL.info && SL.info.version) || '';
+      const peers = (SL.Viewer.active ? SL.Viewer.participants : []) || [];
+      const otherVer = (peers.find((p) => p && p.ver && p.ver !== myVer) || {}).ver || '';
+      const bad = st.online === 0;
+      box.className = 'sig-status' + (bad ? ' sig-status--bad' : st.online < st.total ? ' sig-status--warn' : '');
+      const names = (st.servers || []).map((s) => s.url.replace(/^https?:\/\//, '')).join(', ');
+      let text = 'Связь: ' + st.online + '/' + st.total;
+      if (bad) text = 'Сигнализация недоступна (0/' + st.total + ') — проверь интернет';
+      if (otherVer) text += ' · у собеседника версия ' + otherVer;
+      box.textContent = text;
+      box.title = 'Серверы: ' + names + '\nТвоя версия: ' + myVer + (otherVer ? '\nВерсия собеседника: ' + otherVer : '');
+    },
+
     onParticipants(roster, meta) {
+      this.renderSignalStatus();
       this.renderRoomChrome();
       this.syncRoster(roster);
       if (!SL.Viewer.active) {
@@ -2238,6 +2271,17 @@
       await SL.saveSettings({ micGain: value });
       if (SL.Noise) SL.Noise.setGain(value);
       return SL.Noise ? SL.Noise.stats() : null;
+    },
+
+    async signalTest() {
+      const owner = SL.Host.voiceOnly || SL.Host.sharing;
+      const st = owner ? SL.Host.signalState : SL.Viewer.signalState;
+      return {
+        ...st,
+        myVer: (SL.info && SL.info.version) || '',
+        peers: (SL.Viewer.active ? SL.Viewer.participants : SL.Host.participants).map((p) => ({ nick: p.nick, ver: p.ver || '' })),
+        peerVersions: owner ? SL.Host.peerVersions : [],
+      };
     },
 
     async rosterStates() {

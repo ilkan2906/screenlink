@@ -570,6 +570,8 @@ async function runE2ERooms() {
     await sleep(3000);
     out.hostAfterJoin = await js(hostWin, 'SL.test.roomsState()');
     out.ping = await js(guestWin, 'SL.test.pingRoom()');
+    out.sigHost = await js(hostWin, 'SL.test.signalTest()');
+    out.sigViewer = await js(guestWin, 'SL.test.signalTest()');
     out.guestRoomName = await js(guestWin, 'SL.Viewer.roomName');
     out.guestSideCode = await js(guestWin, "document.querySelector('#voice-code').textContent");
     out.guestHostName = await js(guestWin, "document.querySelector('#watch-title').textContent");
@@ -590,6 +592,9 @@ async function runE2ERooms() {
       out.join && out.join.active === true &&
       out.hostAfterJoin && out.hostAfterJoin.participants === 2 &&
       out.guestRoomName === 'Вечерний киносеанс' &&
+      out.sigHost && out.sigHost.total >= 2 && out.sigHost.online >= 1 &&
+      out.sigViewer && out.sigViewer.total >= 2 && out.sigViewer.online >= 1 &&
+      out.sigHost.peers.some((p) => p.ver && p.ver.length > 3) &&
       out.ping && out.ping.ok === true &&
       out.guestNick && out.guestNick.some((n) => n.includes('Друг')) &&
       out.rejoin && out.rejoin.active === true && out.rejoin.participants === 2 &&

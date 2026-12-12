@@ -277,6 +277,7 @@
         .send({
           t: 'hello',
           vid: selfId,
+          ver: SL.info ? SL.info.version : '',
           nick: String(helloNick || (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость').slice(0, 24),
         })
         .catch((err) => console.warn('[viewer] hello failed', err && err.message));
@@ -469,6 +470,17 @@
     get hasMic() {
       return !!(SL.Voice && SL.Voice.micOn);
     },
+    get signalState() {
+      if (!signal) return { online: 0, total: 0, servers: [] };
+      const servers = signal.serverStates ? signal.serverStates() : [];
+      return { online: signal.onlineCount || 0, total: servers.length, servers };
+    },
+
+    get hostVersion() {
+      const me = (roster || []).find((p) => p.host);
+      return me && me.ver ? me.ver : '';
+    },
+
     get signalMode() {
       return signal ? signal.mode : 'off';
     },
