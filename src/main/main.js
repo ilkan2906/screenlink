@@ -1036,6 +1036,17 @@ if (!isTesting) {
   }
 }
 
+// Все тестовые режимы работают в отдельной папке данных, чтобы не менять настройки пользователя.
+if (isTesting) {
+  try {
+    const testData = path.join(require('node:os').tmpdir(), 'screenlink-test-data');
+    fs.mkdirSync(testData, { recursive: true });
+    app.setPath('userData', testData);
+  } catch (err) {
+    console.warn('cannot isolate test data:', err && err.message);
+  }
+}
+
 app.whenReady().then(async () => {
   registerProtocol();
   if (isTesting) {

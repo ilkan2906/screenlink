@@ -399,6 +399,12 @@
       return videoTracks().length;
     },
 
+    setSink(sinkId) {
+      el.audio = el.audio || SL.$('#remote-audio');
+      const audioEl = el.audio;
+      if (audioEl && audioEl.setSinkId) audioEl.setSinkId(sinkId || '').catch(() => {});
+    },
+
     setMuted(muted) {
       st.muted = !!muted;
       if (el.audio) el.audio.muted = st.muted;

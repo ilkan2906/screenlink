@@ -20,6 +20,7 @@
   let micDeviceId = null;
   let muted = false;
   let masterMuted = false;
+  let sinkIds = [];
   let localLevel = 0;
   let localCtx = null;
   let localTimer = null;
@@ -61,20 +62,41 @@
     return entry;
   }
 
+  /** Один <audio> на каждое выбранное устройство вывода (или один по умолчанию). */
   function attachAudio(entry, stream) {
-    if (entry.audioEl) {
-      entry.audioEl.srcObject = stream;
-      return;
+    const wanted = sinkIds.length ? sinkIds : [''];
+    entry.audioEls = entry.audioEls || [];
+
+    // лишние элементы убираем
+    while (entry.audioEls.length > wanted.length) {
+      const extra = entry.audioEls.pop();
+      try {
+        extra.srcObject = null;
+        extra.remove();
+      } catch {
+        /* ignore */
+      }
     }
-    const el = document.createElement('audio');
-    el.autoplay = true;
-    el.srcObject = stream;
-    el.volume = entry.volume;
-    el.muted = masterMuted;
-    el.style.display = 'none';
-    document.body.appendChild(el);
-    el.play().catch(() => {});
+
+    wanted.forEach((sinkId, i) => {
+      let el = entry.audioEls[i];
+      if (!el) {
+        el = document.createElement('audio');
+        el.autoplay = true;
+        el.style.display = 'none';
+        document.body.appendChild(el);
+        entry.audioEls[i] = el;
+      }
+      el.srcObject = stream;
+      el.volume = entry.volume;
+      el.muted = masterMuted;
+      if (el.setSinkId) el.setSinkId(sinkId || '').catch(() => {});
+      el.play().catch(() => {});
+    });
+
+    const el = entry.audioEls[0];
     entry.audioEl = el;
+    if (!el) return;
 
     // Индикатор «говорит» по уровню входящего сигнала.
     try {
@@ -105,9 +127,13 @@
     peers.delete(vid);
     if (entry.timer) clearInterval(entry.timer);
     if (entry.ctx) entry.ctx.close().catch(() => {});
-    if (entry.audioEl) {
-      entry.audioEl.srcObject = null;
-      entry.audioEl.remove();
+    for (const el of entry.audioEls || []) {
+      try {
+        el.srcObject = null;
+        el.remove();
+      } catch {
+        /* ignore */
+      }
     }
     try {
       entry.pc.close();
@@ -347,7 +373,7 @@
     setMasterMute(on) {
       masterMuted = !!on;
       for (const p of peers.values()) {
-        if (p.audioEl) p.audioEl.muted = masterMuted;
+        for (const el of p.audioEls || []) el.muted = masterMuted;
       }
       notifyPeers();
       return masterMuted;
@@ -361,12 +387,26 @@
       const entry = peers.get(vid);
       if (!entry) return;
       entry.volume = Math.max(0, Math.min(1, Number(volume)));
-      if (entry.audioEl) entry.audioEl.volume = entry.volume;
+      for (const el of entry.audioEls || []) el.volume = entry.volume;
       notifyPeers();
     },
 
     mutePeer(vid, mute) {
       this.setPeerVolume(vid, mute ? 0 : 1);
+    },
+
+    /** Устройства вывода: можно указать несколько — звук пойдёт на каждое. */
+    setSinks(ids) {
+      sinkIds = Array.isArray(ids) ? ids.filter(Boolean) : [];
+      for (const p of peers.values()) {
+        const stream = p.audioEl && p.audioEl.srcObject;
+        if (stream) attachAudio(p, stream);
+      }
+      notifyPeers();
+    },
+
+    get sinks() {
+      return sinkIds.slice();
     },
 
     get levels() {

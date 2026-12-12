@@ -20,6 +20,8 @@
     preset: '1080p60',
     shareAudio: true,
     noiseLevel: 'medium',
+  micDeviceId: '',
+  outputDeviceIds: [],
     pttEnabled: true,
     sounds: false,
     roomPassword: '',

@@ -117,6 +117,7 @@
       });
 
       await SL.ensureProfile();
+      this.applyAudioDevices();
       this.renderProfile();
       this.renderMyRooms();
       this.renderRecentRooms();
@@ -301,6 +302,11 @@
       $('#btn-watch').addEventListener('click', () => this.go('watch'));
       $('#btn-voice').addEventListener('click', () => this.createVoiceRoom());
       $('#btn-new-room').addEventListener('click', () => this.openRoomModal());
+      this.on('#btn-open-room', 'click', async () => {
+        await SL.saveSettings({ roomPassword: '', requireApproval: false });
+        this.renderRoomProtection();
+        SL.toast('Доступ открыт: хватит только кода', 'ok', 3200);
+      });
 
       const banner = $('#home-room-banner');
       if (banner) {
@@ -370,9 +376,29 @@
     },
 
     /** Шапка: код комнаты и кнопка «Выйти» — видны в любом режиме комнаты. */
+    renderRoomProtection() {
+      const box = $('#room-protect');
+      if (!box) return;
+      const host = SL.Host;
+      const locked = !!SL.settings.roomPassword || !!SL.settings.requireApproval;
+      box.hidden = !host.code;
+      box.classList.toggle('is-locked', locked);
+      const text = $('#room-protect-text');
+      if (text) {
+        text.textContent = locked
+          ? (SL.settings.roomPassword ? 'Комната с паролем' : '') +
+            (SL.settings.roomPassword && SL.settings.requireApproval ? ' + зал ожидания' : '') +
+            (!SL.settings.roomPassword && SL.settings.requireApproval ? 'Зал ожидания' : '')
+          : 'Открыта для всех';
+      }
+      const btn = $('#btn-open-room');
+      if (btn) btn.hidden = !locked;
+    },
+
     renderRoomChrome() {
       const inRoom = !!(SL.Host.code || SL.Viewer.active);
       this.renderRoomBanner();
+      this.renderRoomProtection();
       const hint = $('#hotkey-hint');
       if (hint) hint.hidden = !inRoom;
       const exit = $('#btn-room-exit');
@@ -457,10 +483,13 @@
       const clean = String(text || '').trim();
       if (!clean) return;
       try {
-        if (isOwner) await SL.Host.sendChat(clean);
-        else await SL.Viewer.sendChat(clean);
+        const ok = isOwner ? await SL.Host.sendChat(clean) : await SL.Viewer.sendChat(clean);
+        if (ok === false) {
+          SL.toast('Чат недоступен: комната не открыта или нет связи с сервером', 'err', 5000);
+          return;
+        }
       } catch (err) {
-        SL.toast('Сообщение не отправлено: ' + ((err && err.message) || err), 'err', 4000);
+        SL.toast('Сообщение не отправлено: ' + ((err && err.message) || err), 'err', 5000);
         return;
       }
       const input = which === 'watch' ? $('#chat-input-watch') : $('#chat-input');
@@ -1517,6 +1546,10 @@
           preset: $('#set-preset').value,
           shareAudio: $('#set-audio').checked,
           noiseLevel: $('#set-noise').value,
+          micDeviceId: ($('#set-mic-device') || {}).value || '',
+          outputDeviceIds: Array.from(($('#set-outputs') || { selectedOptions: [] }).selectedOptions)
+            .map((o) => o.value)
+            .filter(Boolean),
           roomPassword: ($('#set-room-pass') || {}).value || '',
           requireApproval: !!(($('#set-approve') || {}).checked),
           sounds: !!(($('#set-sounds') || {}).checked),
@@ -1544,12 +1577,14 @@
         if (SL.Voice && SL.Voice.micOn) {
           try {
             const isOwner = SL.Host.voiceOnly || SL.Host.sharing;
-            if (isOwner) await SL.Host.enableMic();
-            else await SL.Viewer.enableMic();
+            const dev = SL.settings.micDeviceId || null;
+            if (isOwner) await SL.Host.enableMic(dev);
+            else await SL.Viewer.enableMic(dev);
           } catch {
             /* ignore */
           }
         }
+        this.applyAudioDevices();
         SL.toast('Настройки сохранены', 'ok', 2000);
       });
 
@@ -1559,6 +1594,55 @@
         else if (res.status === 'ok') SL.toast(res.version ? `Последняя версия: ${res.version}` : 'Обновлений нет', 'ok');
         else SL.toast('Ошибка проверки: ' + (res.message || ''), 'err', 5000);
       });
+    },
+
+    async fillDeviceLists() {
+      const micSel = $('#set-mic-device');
+      const outSel = $('#set-outputs');
+      if (!micSel || !outSel) return;
+      let devices = [];
+      try {
+        devices = await navigator.mediaDevices.enumerateDevices();
+      } catch {
+        /* ignore */
+      }
+      const mics = devices.filter((d) => d.kind === 'audioinput');
+      const outs = devices.filter((d) => d.kind === 'audiooutput');
+
+      micSel.innerHTML = '';
+      const defMic = document.createElement('option');
+      defMic.value = '';
+      defMic.textContent = 'По умолчанию';
+      micSel.appendChild(defMic);
+      mics.forEach((m, i) => {
+        const opt = document.createElement('option');
+        opt.value = m.deviceId;
+        opt.textContent = m.label || 'Микрофон ' + (i + 1);
+        micSel.appendChild(opt);
+      });
+      micSel.value = SL.settings.micDeviceId || '';
+
+      outSel.innerHTML = '';
+      const defOut = document.createElement('option');
+      defOut.value = '';
+      defOut.textContent = 'По умолчанию';
+      outSel.appendChild(defOut);
+      outs.forEach((o, i) => {
+        const opt = document.createElement('option');
+        opt.value = o.deviceId;
+        opt.textContent = o.label || 'Устройство вывода ' + (i + 1);
+        outSel.appendChild(opt);
+      });
+      const saved = Array.isArray(SL.settings.outputDeviceIds) ? SL.settings.outputDeviceIds : [];
+      Array.from(outSel.options).forEach((o) => {
+        o.selected = saved.includes(o.value);
+      });
+    },
+
+    applyAudioDevices() {
+      const outs = Array.isArray(SL.settings.outputDeviceIds) ? SL.settings.outputDeviceIds : [];
+      if (SL.Voice && SL.Voice.setSinks) SL.Voice.setSinks(outs.filter(Boolean));
+      if (SL.Player && SL.Player.setSink) SL.Player.setSink(outs[0] || '');
     },
 
     openSettings() {
@@ -1581,6 +1665,8 @@
       audio.disabled = SL.info.audioLoopback === false;
       audio.parentElement.classList.toggle('is-disabled', SL.info.audioLoopback === false);
 
+      this.fillDeviceLists();
+      this.applyAudioDevices();
       const noise = $('#set-noise');
       if (noise) noise.value = SL.settings.noiseLevel || 'medium';
       const ptt = $('#set-ptt');
@@ -1899,6 +1985,25 @@
       $('#home-room-back').click();
       await new Promise((r) => setTimeout(r, 200));
       out.backToRoom = SL.currentScreen;
+
+      // состояние защиты комнаты
+      out.protectFresh = ($('#room-protect-text') || {}).textContent;
+      await SL.saveSettings({ roomPassword: 'x', requireApproval: true });
+      SL.App.renderRoomProtection();
+      out.protectLocked = ($('#room-protect-text') || {}).textContent;
+      out.openBtnVisible = !$('#btn-open-room').hidden;
+      $('#btn-open-room').click();
+      await new Promise((r) => setTimeout(r, 200));
+      out.protectAfterOpen = ($('#room-protect-text') || {}).textContent;
+      out.passwordCleared = !SL.settings.roomPassword && !SL.settings.requireApproval;
+
+      // устройства в настройках
+      SL.App.openSettings();
+      await new Promise((r) => setTimeout(r, 600));
+      out.micOptions = $('#set-mic-device') ? $('#set-mic-device').options.length : 0;
+      out.outputOptions = $('#set-outputs') ? $('#set-outputs').options.length : 0;
+      out.outputMultiple = $('#set-outputs') ? $('#set-outputs').multiple : null;
+      $('#modal-settings').hidden = true;
 
       SL.App.leaveRoom();
       out.errorsAfter = window.__slErrors.slice(0, 8);

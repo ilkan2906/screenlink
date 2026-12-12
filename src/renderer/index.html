@@ -204,6 +204,11 @@
               </button>
             </div>
 
+            <div class="room-protect" id="room-protect">
+              <span id="room-protect-text">Открыта для всех</span>
+              <button class="btn btn--tiny" id="btn-open-room">Открыть для всех</button>
+            </div>
+
             <div class="room-side-scroll">
               <div class="room-section-label">Участники <span class="pill" id="viewer-count">0</span></div>
               <ul class="participants" id="participants">
@@ -740,6 +745,16 @@
           <label class="check">
             <input type="checkbox" id="set-sounds" />
             <span>Звуки входа/выхода участников</span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Микрофон</span>
+            <select class="input select" id="set-mic-device"></select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Динамики / наушники (можно несколько, Ctrl+клик)</span>
+            <select class="input select" id="set-outputs" multiple size="3"></select>
           </label>
 
           <label class="field">
