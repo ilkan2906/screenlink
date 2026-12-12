@@ -789,6 +789,10 @@ async function runSelfTest(win) {
     trace('selftest: probe failed', payload.error);
   }
   payload = payload || { ok: false, error: 'empty result' };
+  if (!payload.captureOk && payload.captures) {
+    const bad = payload.captures.find((c) => c.error || !c.aspectMatch);
+    payload.captureProblem = bad;
+  }
   payload.ms = Date.now() - started;
   finishTest('selftest', payload);
 }
@@ -1136,6 +1140,7 @@ async function runE2EInner() {
 
     out.hostUi = await hostWin.webContents.executeJavaScript('SL.test.uiHome()', true).catch(() => null);
     // сетка: все видео-дорожки в плитках
+    out.zoom = await viewerWin.webContents.executeJavaScript('SL.test.zoomTest()', true).catch(() => null);
     out.gridMode = await viewerWin.webContents.executeJavaScript('SL.test.playerMode("grid")', true).catch(() => null);
     out.gridUi = await viewerWin.webContents.executeJavaScript('SL.test.viewerUi()', true).catch(() => null);
     await viewerWin.webContents.executeJavaScript('SL.test.playerMode("single")', true).catch(() => null);
@@ -1213,6 +1218,9 @@ async function runE2EInner() {
     out.controlState.hostAllowed === true &&
     typeof out.injected === 'number' &&
     out.injected > 0 &&
+    out.zoom && out.zoom.before.label === '100%' &&
+    out.zoom.zoomed.label === '156%' && /scale\(1\.5625\)/.test(out.zoom.zoomed.transform) &&
+    out.zoom.afterOut.label === '125%' && out.zoom.reset.label === '100%' &&
     out.gridUi &&
     out.gridUi.player &&
     out.gridUi.player.mode === 'grid' &&

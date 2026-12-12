@@ -112,7 +112,18 @@
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
     params.encodings[0].maxBitrate = Math.round(mbps * 1e6);
     params.encodings[0].maxFramerate = P.fps;
-    params.encodings[0].scaleResolutionDownBy = 1;
+    // Если источник больше пресета — уменьшаем в кодировщике (пропорции сохраняются).
+    let down = 1;
+    try {
+      const tr = sender.track;
+      const st = tr && tr.getSettings ? tr.getSettings() : {};
+      const sw = Number(st.width) || 0;
+      const sh = Number(st.height) || 0;
+      if (sw && sh) down = Math.max(1, Math.min(sw / P.w, sh / P.h));
+    } catch {
+      down = 1;
+    }
+    params.encodings[0].scaleResolutionDownBy = Math.max(1, Math.round(down * 100) / 100);
     const isCamera = sender.track && sender.track.contentHint === 'motion';
     params.degradationPreference = isCamera ? 'maintain-framerate' : 'maintain-resolution';
     try {
@@ -648,7 +659,13 @@
     const P = SL.PRESETS[preset] || SL.PRESETS['1080p60'];
     await window.sl.selectSource(sourceId, withSystemAudio);
     const media = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: P.fps, max: P.fps }, width: { ideal: P.w }, height: { ideal: P.h } },
+      // resizeMode 'none' — источник отдаётся целиком, без обрезки под пресет.
+      video: {
+        frameRate: { ideal: P.fps, max: P.fps },
+        width: { ideal: P.w },
+        height: { ideal: P.h },
+        resizeMode: 'none',
+      },
       audio: withSystemAudio
         ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
         : false,
@@ -656,14 +673,23 @@
     const video = media.getVideoTracks()[0];
     if (!video) throw new Error('система не отдала видеопоток');
     video.contentHint = 'detail';
+    // ВАЖНО: не задаём max по width/height — для захвата экрана Chromium в этом
+    // случае обрезает кадр вместо масштабирования (демонстрация «обрезалась»,
+    // когда пресет меньше демонстрируемого экрана).
     try {
-      await video.applyConstraints({
-        width: { ideal: P.w, max: P.w },
-        height: { ideal: P.h, max: P.h },
-        frameRate: { ideal: P.fps, max: P.fps },
-      });
+      await video.applyConstraints({ frameRate: { ideal: P.fps, max: P.fps }, resizeMode: 'none' });
     } catch {
-      /* не все источники принимают ограничения */
+      try {
+        await video.applyConstraints({ frameRate: { ideal: P.fps, max: P.fps } });
+      } catch {
+        /* не все источники принимают ограничения */
+      }
+    }
+    try {
+      const st = video.getSettings();
+      if (SL.log) SL.log('[host] capture', sourceId, st.width + 'x' + st.height, 'fps', st.frameRate);
+    } catch {
+      /* ignore */
     }
     video.addEventListener('ended', () => {
       if (sources.some((s) => s.track === video)) {

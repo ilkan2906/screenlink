@@ -148,6 +148,36 @@
     if (!el.zoomBox) return;
     el.zoomBox.style.transform = `translate(${st.panX}px, ${st.panY}px) scale(${st.zoom})`;
     el.zoomBox.style.cursor = st.zoom > 1 ? (st.dragging ? 'grabbing' : 'grab') : 'default';
+    const label = document.getElementById('btn-zoom-reset');
+    if (label) label.textContent = Math.round(st.zoom * 100) + '%';
+  }
+
+  /** Плавное изменение масштаба с сохранением точки под курсором. */
+  function setZoom(next, anchor) {
+    const clamped = Math.max(1, Math.min(6, next));
+    const prev = st.zoom;
+    if (clamped === prev) {
+      applyView();
+      return st.zoom;
+    }
+    if (anchor && el.stage) {
+      // Держим точку под курсором на месте.
+      const rect = el.stage.getBoundingClientRect();
+      const cx = anchor.x - rect.left - rect.width / 2;
+      const cy = anchor.y - rect.top - rect.height / 2;
+      const k = clamped / prev;
+      st.panX = cx - (cx - st.panX) * k;
+      st.panY = cy - (cy - st.panY) * k;
+    }
+    st.zoom = clamped;
+    if (st.zoom === 1) {
+      st.panX = 0;
+      st.panY = 0;
+    } else {
+      clampPan();
+    }
+    applyView();
+    return st.zoom;
   }
 
   function resetView() {
@@ -254,15 +284,7 @@
         // обычная прокрутка при масштабе 1 — отдаём её странице/плееру
       }
       e.preventDefault();
-      const next = Math.max(1, Math.min(4, st.zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
-      st.zoom = next;
-      if (st.zoom === 1) {
-        st.panX = 0;
-        st.panY = 0;
-      } else {
-        clampPan();
-      }
-      applyView();
+      setZoom(st.zoom * (e.deltaY < 0 ? 1.12 : 0.89), { x: e.clientX, y: e.clientY });
       if (st.controlAllowed) {
         const p = normalizedPoint(e.clientX, e.clientY);
         sendControl([{ type: 'wheel', delta: e.deltaY < 0 ? 120 : -120, ...p }]);
@@ -310,6 +332,24 @@
 
     el.stage.addEventListener('dblclick', () => {
       if (!st.controlAllowed) resetView();
+    });
+
+    // Кнопки масштаба в плеере (как в Discord)
+    const zin = document.getElementById('btn-zoom-in');
+    const zout = document.getElementById('btn-zoom-out');
+    const zreset = document.getElementById('btn-zoom-reset');
+    if (zin) zin.onclick = () => setZoom(st.zoom * 1.25);
+    if (zout) zout.onclick = () => setZoom(st.zoom / 1.25);
+    if (zreset) zreset.onclick = () => resetView();
+
+    window.addEventListener('keydown', (e) => {
+      if (st.mode !== 'single') return;
+      if (e.target && /input|textarea/i.test(e.target.tagName)) return;
+      if (e.ctrlKey && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
+        e.preventDefault();
+        if (e.key === '0') resetView();
+        else setZoom(st.zoom * (e.key === '-' ? 1 / 1.25 : 1.25));
+      }
     });
 
     window.addEventListener('keydown', (e) => {

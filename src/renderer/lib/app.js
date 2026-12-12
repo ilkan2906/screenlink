@@ -2904,6 +2904,34 @@
     async captureProbe() {
       const sources = await window.sl.listSources();
       if (!sources.length) return { ok: false, error: 'нет источников захвата' };
+
+      // Каждый экран захватываем так же, как в комнате, и сверяем пропорции.
+      const captures = [];
+      for (const src of sources.filter((s) => s.kind === 'screen')) {
+        try {
+          await window.sl.selectSource(src.id, false);
+          const m = await navigator.mediaDevices.getDisplayMedia({
+            video: { resizeMode: 'none', frameRate: { ideal: 30, max: 30 } },
+          });
+          const t = m.getVideoTracks()[0];
+          const st = t ? t.getSettings() : {};
+          const f = await grabFrame(m);
+          captures.push({
+            id: src.id,
+            size: src.size ? src.size.width + '×' + src.size.height : '',
+            settings: st.width + '×' + st.height,
+            frame: f.width + '×' + f.height,
+            aspectMatch:
+              !!st.width && !!st.height && !!f.width && !!f.height
+                ? Math.abs(st.width / st.height - f.width / f.height) < 0.02
+                : false,
+          });
+          for (const tr of m.getTracks()) tr.stop();
+        } catch (err) {
+          captures.push({ id: src.id, error: String((err && err.message) || err) });
+        }
+      }
+
       const screen = sources.find((s) => s.kind === 'screen') || sources[0];
       await window.sl.selectSource(screen.id, true);
       const t0 = performance.now();
@@ -2925,8 +2953,29 @@
         audio: at ? { label: at.label, settings: at.getSettings() } : null,
         frame,
         sdp,
+        captures,
+        captureOk: captures.length > 0 && captures.every((c) => !c.error && c.aspectMatch),
         grabMs,
       };
+    },
+
+    /** Зум плеера: кнопки, подпись процентов, сброс. */
+    async zoomTest() {
+      const zin = document.querySelector('#btn-zoom-in');
+      const zout = document.querySelector('#btn-zoom-out');
+      const zr = document.querySelector('#btn-zoom-reset');
+      const box = document.querySelector('#zoom-box');
+      if (!zin || !zout || !zr || !box) return { error: 'нет кнопок зума' };
+      const snap = () => ({ label: zr.textContent, transform: box.style.transform });
+      const before = snap();
+      zin.click();
+      zin.click();
+      const zoomed = snap();
+      zout.click();
+      const afterOut = snap();
+      zr.click();
+      const reset = snap();
+      return { before, zoomed, afterOut, reset };
     },
 
     async startHost(code) {

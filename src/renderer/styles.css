@@ -2464,3 +2464,29 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
   .brand-ver { display: none; }
   #room-badge { display: none; }
 }
+
+.icon-btn--danger {
+  color: #ff9aa4;
+  border-color: rgba(255, 107, 122, 0.4);
+  background: rgba(255, 107, 122, 0.1);
+}
+.icon-btn--danger:hover { background: rgba(255, 107, 122, 0.2); color: #fff; }
+
+/* Зум в плеере: как в Discord — колесо/кнопки/жесты */
+.ov-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 54px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(10, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+}
+.ov-zoom .icon-btn { width: 28px; height: 28px; }
+.ov-zoom .icon-btn .ic { width: 15px; height: 15px; }
+.ov-zoom .btn { min-width: 54px; font-variant-numeric: tabular-nums; }
