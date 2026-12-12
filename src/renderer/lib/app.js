@@ -437,6 +437,7 @@
         SL.toast('Голосовая комната создана — отправь код друзьям', 'ok', 4200);
       } catch (err) {
         SL.toast('Не удалось создать комнату: ' + ((err && err.message) || err), 'err', 6000);
+        if (!SL.Host.code) this.go('home');
       }
     },
 
@@ -675,6 +676,12 @@
     },
 
     async startNamedRoom(room) {
+      if (SL.Host.code === room.code) {
+        this.go('share');
+        this.renderHost();
+        this.openQr();
+        return;
+      }
       try {
         await SL.Host.start({
           voiceOnly: true,
@@ -688,7 +695,12 @@
         this.openQr();
         SL.toast(`Комната «${room.name}» открыта · код ${SL.formatCode(room.code)}`, 'ok', 4200);
       } catch (err) {
-        SL.toast('Не удалось открыть комнату: ' + ((err && err.message) || err), 'err', 5000);
+        SL.toast('Не удалось открыть комнату: ' + ((err && err.message) || err), 'err', 6000);
+        if (!SL.Host.code) {
+          this.go('home');
+          this.renderMyRooms();
+          this.renderRoomChrome();
+        }
       }
     },
 
@@ -1130,7 +1142,7 @@
       }
 
       const codeEl = $('#room-code');
-      if (codeEl) codeEl.textContent = host.codeText || '····-····';
+      if (codeEl) codeEl.textContent = host.codeText || '— нет связи —';
 
       const srcEl = $('#host-source-name');
       if (srcEl) {
@@ -1958,6 +1970,17 @@
       const created = await SL.test.createRoomTest('Проверка баннера');
       out.room = created;
       out.screenAfterCreate = SL.currentScreen;
+      out.sideCode = ($('#room-code') || {}).textContent;
+      out.hostCodeText = SL.Host.codeText;
+      out.hostCode = SL.Host.code;
+      out.signalMode = SL.Host.signalMode;
+      out.roomTitle = ($('#room-title') || {}).textContent;
+      // повторное «Открыть» той же комнаты не должно её пересоздавать
+      const beforeCode = SL.Host.code;
+      const saved = (SL.settings.myRooms || [])[0];
+      await SL.App.startNamedRoom(saved);
+      await new Promise((r) => setTimeout(r, 500));
+      out.reopenStable = beforeCode === SL.Host.code && ($('#room-code') || {}).textContent === SL.Host.codeText;
       out.inviteModalOpen = !$('#modal-qr').hidden;
       out.qrCode = ($('#qr-code') || {}).textContent;
       out.inviteLinkShown = ($('#qr-link-input') || {}).value;

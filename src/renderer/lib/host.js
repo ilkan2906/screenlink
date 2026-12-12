@@ -854,6 +854,13 @@
     },
 
     async start(opts = {}) {
+      // Если комната с таким же кодом уже открыта — просто остаёмся в ней.
+      const wanted = opts.code ? SL.normalizeCode(opts.code) : null;
+      if (signal && wanted && code === wanted) {
+        if (opts.roomName) roomName = String(opts.roomName).slice(0, 40);
+        notify();
+        return { code, codeText: SL.formatCode(code), reusable: true };
+      }
       if (signal) this.stop();
       preset = SL.PRESETS[opts.preset] ? opts.preset : '1080p60';
 

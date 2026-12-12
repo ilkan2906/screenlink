@@ -491,6 +491,8 @@ async function runE2ERooms() {
     await sleep(3000);
     out.hostAfterJoin = await js(hostWin, 'SL.test.roomsState()');
     out.guestRoomName = await js(guestWin, 'SL.Viewer.roomName');
+    out.guestSideCode = await js(guestWin, "document.querySelector('#voice-code').textContent");
+    out.guestHostName = await js(guestWin, "document.querySelector('#watch-title').textContent");
     out.guestNick = await js(guestWin, "Array.from(document.querySelectorAll('#voice-participants .participant-name')).map((e) => e.textContent)");
 
     out.rejoin = await js(guestWin, `SL.test.rejoinTest(${JSON.stringify(code)})`);
