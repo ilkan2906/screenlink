@@ -210,6 +210,22 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   SL.sleep = sleep;
 
+  /**
+   * Виртуальные локальные сети (Radmin VPN, Hamachi, Tailscale, ZeroTier).
+   * Если оба компьютера в одной такой сети — WebRTC соединится напрямую,
+   * TURN не нужен, потому что адреса видны друг другу.
+   */
+  SL.virtualNet = (addr) => {
+    const ip = String(addr || '');
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return '';
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 26) return 'Radmin VPN';
+    if (a === 25) return 'Hamachi';
+    if (a === 100 && b >= 64 && b <= 127) return 'Tailscale';
+    if (a === 10 && (b === 147 || b === 242)) return 'ZeroTier';
+    return '';
+  };
+
   /* ── WebRTC: конфигурация и ожидание ICE ── */
 
   SL.pcConfig = () => {

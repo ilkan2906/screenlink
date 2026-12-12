@@ -362,7 +362,10 @@
       const c = e.candidate;
       if (!c || !SL.log) return;
       const m = / typ (host|srflx|prflx|relay)/.exec(c.candidate || '');
-      SL.log('[video] peer', vid, 'cand', (m ? m[1] : '?') + ' ' + ((c.candidate || '').split(' ')[4] || ''));
+      const addr = (c.candidate || '').split(' ')[4] || '';
+      SL.log('[video] peer', vid, 'cand', (m ? m[1] : '?') + ' ' + addr);
+      const vnet = SL.virtualNet ? SL.virtualNet(addr) : '';
+      if (vnet && SL.App && SL.App.onVirtualNet) SL.App.onVirtualNet(vnet, addr);
     });
 
     for (const src of sources) pc.addTrack(src.track, stream);
@@ -986,10 +989,14 @@
             const r2 = rep.get(pair.remoteCandidateId);
             info.pair = (l ? l.candidateType : '?') + '/' + (r2 ? r2.candidateType : '?');
           }
-          // 100.64.0.0/10 — Tailscale / виртуальная сеть: даёт прямой путь без TURN.
+          // Виртуальная сеть (Radmin/Hamachi/Tailscale/ZeroTier) = прямой путь без TURN.
           rep.forEach((r) => {
-            if (r.type === 'local-candidate' && r.address && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(r.address)) {
-              info.virtual = true;
+            if (r.type === 'local-candidate' && r.address) {
+              const kind = SL.virtualNet ? SL.virtualNet(r.address) : '';
+              if (kind) {
+                info.virtual = kind;
+                info.virtualAddr = r.address;
+              }
             }
           });
         } catch {
