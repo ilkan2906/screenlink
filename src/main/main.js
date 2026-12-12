@@ -555,6 +555,7 @@ async function runE2ERooms() {
     out.join = await js(guestWin, `SL.test.joinWithPassword(${JSON.stringify(code)}, '')`);
     await sleep(3000);
     out.hostAfterJoin = await js(hostWin, 'SL.test.roomsState()');
+    out.ping = await js(guestWin, 'SL.test.pingRoom()');
     out.guestRoomName = await js(guestWin, 'SL.Viewer.roomName');
     out.guestSideCode = await js(guestWin, "document.querySelector('#voice-code').textContent");
     out.guestHostName = await js(guestWin, "document.querySelector('#watch-title').textContent");
@@ -575,6 +576,7 @@ async function runE2ERooms() {
       out.join && out.join.active === true &&
       out.hostAfterJoin && out.hostAfterJoin.participants === 2 &&
       out.guestRoomName === 'Вечерний киносеанс' &&
+      out.ping && out.ping.ok === true &&
       out.guestNick && out.guestNick.some((n) => n.includes('Друг')) &&
       out.rejoin && out.rejoin.active === true && out.rejoin.participants === 2 &&
       out.hostAfterRejoin && out.hostAfterRejoin.participants === 2 &&

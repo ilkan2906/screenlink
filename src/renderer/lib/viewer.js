@@ -355,6 +355,11 @@
       return;
     }
 
+    if (msg.t === 'pong') {
+      if (SL.App && SL.App.onPong) SL.App.onPong(msg);
+      return;
+    }
+
     if (msg.t === 'roster') {
       hostId = msg.from || hostId;
       if (msg.room && msg.room.name) roomName = String(msg.room.name).slice(0, 40);
@@ -556,6 +561,26 @@
       if (!signal) return false;
       await signal.send({ t: 'reaction', emoji: String(emoji || '').slice(0, 4), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость' });
       return true;
+    },
+
+    /** Проверка связи: есть ли кто-то в комнате (пинг-понг через сигнализацию). */
+    async ping(timeoutMs = 5000) {
+      if (!signal) return { ok: false, reason: 'нет соединения с сервером сигнализации' };
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = (res) => {
+          if (done) return;
+          done = true;
+          resolve(res);
+        };
+        if (SL.App && SL.App.onPongHook) SL.App.onPongHook((msg) => finish({ ok: true, host: !!msg.host }));
+        setTimeout(() => finish({ ok: false, reason: 'никто не ответил' }), timeoutMs);
+        signal.send({ t: 'ping', vid: selfId }).catch((err) => finish({ ok: false, reason: String((err && err.message) || err) }));
+      });
+    },
+
+    get serverUrl() {
+      return signal ? signal.server : '';
     },
 
     /** Пароль комнаты (если хост его задал). */

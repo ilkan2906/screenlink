@@ -117,6 +117,7 @@
       });
 
       await SL.ensureProfile();
+      window.sl && SL.Viewer.setControlHooks && null;
       this.applyAudioDevices();
       this.renderProfile();
       this.renderMyRooms();
@@ -1254,6 +1255,49 @@
       this.beep(760, 0.02, 0.08);
     },
 
+    onPong(msg) {
+      const hook = this._pongHook;
+      this._pongHook = null;
+      if (hook) hook(msg);
+      const info = $('#join-status');
+      if (info) info.textContent = 'Хост отвечает — комната существует';
+    },
+
+    onPongHook(fn) {
+      this._pongHook = fn;
+    },
+
+    /** Кнопка «Проверить связь» на экране входа. */
+    async checkRoom() {
+      const code = SL.normalizeCode($('#join-code').value);
+      if (code.length !== 8) {
+        this.onViewerStatus('Сначала введи код из 8 символов', true);
+        return;
+      }
+      this.onViewerStatus('Проверяю связь: отправляю запрос в комнату…');
+      try {
+        if (!SL.Viewer.active) {
+          const pw = $('#join-password');
+          SL.Viewer.setPassword(pw ? pw.value : '');
+          await SL.Viewer.join(code, SL.displayName());
+        }
+        const res = await SL.Viewer.ping(6000);
+        if (res.ok) {
+          this.onViewerStatus(
+            'Хост на связи. Сервер: ' + (SL.Viewer.serverUrl || '?') + '. Если картинки нет — дело в NAT, нужен TURN.',
+          );
+        } else {
+          this.onViewerStatus(
+            'Из комнаты никто не ответил (' + res.reason + '). Проверь: тот же код? тот же сервер сигнализации: ' +
+              (SL.Viewer.serverUrl || '?'),
+            true,
+          );
+        }
+      } catch (err) {
+        this.onViewerStatus('Не удалось проверить: ' + ((err && err.message) || err), true);
+      }
+    },
+
     onViewerWaiting() {
       this.onViewerStatus('Ожидаем подтверждения хоста…');
     },
@@ -1506,7 +1550,8 @@
       box.hidden = false;
       box.innerHTML = '';
       const text = document.createElement('div');
-      text.textContent = message;
+      const server = (SL.Host && SL.Host.serverUrl) || (SL.Viewer && SL.Viewer.serverUrl) || '';
+      text.textContent = message + (server ? '\nСервер сигнализации: ' + server : '');
       const retry = document.createElement('button');
       retry.className = 'btn btn--primary';
       retry.textContent = 'Попробовать снова';
@@ -1957,6 +2002,10 @@
       await SL.App.startNamedRoom(room);
       await new Promise((r) => setTimeout(r, 2200));
       return { code: SL.Host.code, roomName: SL.Host.roomName };
+    },
+
+    async pingRoom() {
+      return SL.Viewer.ping(6000);
     },
 
     async rejoinTest(code) {

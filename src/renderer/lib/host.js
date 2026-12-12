@@ -377,6 +377,12 @@
       return;
     }
 
+    if (msg.t === 'ping') {
+      if (SL.log) SL.log('[host] ping from', msg.from);
+      signal.send({ t: 'pong', to: msg.from, host: true, room: { name: roomName } }).catch(() => {});
+      return;
+    }
+
     if (msg.t === 'chat') {
       if (SL.App && SL.App.onChat) SL.App.onChat(msg);
       return;
@@ -841,6 +847,9 @@
     },
     get selfId() {
       return selfId;
+    },
+    get serverUrl() {
+      return signal ? signal.server : '';
     },
     get signalMode() {
       return signal ? signal.mode : 'off';
