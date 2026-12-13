@@ -15,6 +15,8 @@ const {
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
 const settings = require('./settings');
 const updater = require('./updater');
 const input = require('./input');
@@ -364,6 +366,119 @@ function registerIpc() {
     packaged: app.isPackaged,
     audioLoopback: process.platform === 'win32',
   }));
+
+  /* ── звук отдельного приложения (нативный wasapi-helper.exe) ── */
+
+  const procAudio = { child: null, target: null, sender: null };
+
+  function helperPath() {
+    const candidates = [
+      path.join(process.resourcesPath || '', 'wasapi-helper.exe'),
+      path.join(__dirname, '..', '..', 'native', 'bin', 'wasapi-helper.exe'),
+      path.join(app.getAppPath(), 'native', 'bin', 'wasapi-helper.exe'),
+    ];
+    for (const p of candidates) {
+      try {
+        if (p && fs.existsSync(p)) return p;
+      } catch {
+        /* ignore */
+      }
+    }
+    return '';
+  }
+
+  ipcMain.handle('proc-audio:info', () => {
+    const exe = helperPath();
+    return {
+      available: !!exe && process.platform === 'win32',
+      path: exe,
+      // loopback на процесс появился в Windows 11 (build 20348+); на Windows 10
+      // ActivateAudioInterfaceAsync возвращает E_OUTOFMEMORY.
+      supported: process.platform === 'win32' && Number(os.release().split('.')[2] || 0) >= 22000,
+      osRelease: os.release(),
+    };
+  });
+
+  ipcMain.handle('proc-audio:list', async () => {
+    const exe = helperPath();
+    if (!exe) return { ok: false, error: 'хелпер не найден', apps: [] };
+    try {
+      const outText = await new Promise((resolve, reject) => {
+        const child = spawn(exe, ['--list'], { windowsHide: true });
+        let data = '';
+        let err = '';
+        child.stdout.on('data', (c) => (data += c.toString('utf8')));
+        child.stderr.on('data', (c) => (err += c.toString('utf8')));
+        child.on('error', reject);
+        child.on('close', () => resolve(data || err));
+        setTimeout(() => {
+          try {
+            child.kill();
+          } catch {
+            /* ignore */
+          }
+        }, 4000);
+      });
+      const apps = JSON.parse(outText);
+      if (!Array.isArray(apps)) return { ok: false, error: 'не удалось прочитать список', apps: [] };
+      return { ok: true, apps };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err), apps: [] };
+    }
+  });
+
+  ipcMain.handle('proc-audio:start', async (event, pid) => {
+    const exe = helperPath();
+    if (!exe) return { ok: false, error: 'хелпер не найден' };
+    const target = Number(pid) || 0;
+    if (!target) return { ok: false, error: 'не выбран процесс' };
+    if (procAudio.child) {
+      try {
+        procAudio.child.kill();
+      } catch {
+        /* ignore */
+      }
+      procAudio.child = null;
+    }
+    try {
+      const child = spawn(exe, ['--pid', String(target)], { windowsHide: true });
+      procAudio.child = child;
+      procAudio.target = target;
+      procAudio.sender = event.sender;
+      let errText = '';
+      child.stderr.on('data', (c) => {
+        errText += c.toString('utf8');
+        if (isTesting) trace('proc-audio stderr', c.toString('utf8').trim());
+      });
+      child.stdout.on('data', (buf) => {
+        if (procAudio.sender && !procAudio.sender.isDestroyed()) {
+          procAudio.sender.send('proc-audio:chunk', buf);
+        }
+      });
+      child.on('exit', (code) => {
+        if (procAudio.child === child) procAudio.child = null;
+        if (procAudio.sender && !procAudio.sender.isDestroyed()) {
+          procAudio.sender.send('proc-audio:end', { code, error: errText.trim().slice(0, 200) });
+        }
+      });
+      return { ok: true, pid: target };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
+
+  ipcMain.handle('proc-audio:stop', () => {
+    if (procAudio.child) {
+      try {
+        procAudio.child.kill();
+      } catch {
+        /* ignore */
+      }
+      procAudio.child = null;
+    }
+    procAudio.sender = null;
+    return true;
+  });
 
   ipcMain.handle('app:notify', (_e, title, body) => {
     try {

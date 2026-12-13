@@ -304,9 +304,11 @@
         const entry = peers.get(peer.vid);
         // Уже договариваемся или соединение живое — новый оффер только всё сломает.
         if (entry) {
-          const st = entry.pc.connectionState;
-          if (st === 'connected' || st === 'connecting' || entry.pc.currentRemoteDescription) continue;
-          if (Date.now() - (entry.lastCall || 0) < 5000) continue;
+          // Уже соединены или идёт согласование — не мешаем.
+          if (entry.pc.connectionState === 'connected') continue;
+          if (entry.pc.signalingState !== 'stable') continue;
+          // Не чаще раза в 3 секунды: если оффер потерялся, повторим.
+          if (Date.now() - (entry.lastCall || 0) < 3000) continue;
         }
         if (String(selfId) < String(peer.vid)) {
           callPeer(peer.vid).catch(() => {});

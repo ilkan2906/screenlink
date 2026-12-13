@@ -925,10 +925,22 @@
     const list = [];
     const screens = Array.isArray(opts.screens) ? opts.screens.slice(0, 4) : [];
     const withSystem = !!opts.systemAudio && SL.info.audioLoopback !== false;
+    // Звук отдельного приложения (Windows 11+): берём дорожку из нативного хелпера.
+    const appPid = Number(opts.audioAppPid) || 0;
+    let procTrack = null;
+    if (appPid && SL.ProcAudio) {
+      try {
+        procTrack = await SL.ProcAudio.start(appPid);
+        if (SL.log) SL.log('[host] process audio started', appPid);
+      } catch (err) {
+        if (SL.log) SL.log('[host] process audio failed', String((err && err.message) || err));
+        SL.toast('Не удалось взять звук приложения — будет системный звук', 'warn', 5000);
+      }
+    }
     let systemAdded = false;
 
     for (const [i, src] of screens.entries()) {
-      const media = await captureScreen(src.id, withSystem && !systemAdded);
+      const media = await captureScreen(src.id, withSystem && !systemAdded && !procTrack);
       const video = media.getVideoTracks()[0];
       list.push({ role: 'screen', label: src.name || `Экран ${i + 1}`, track: video, sourceId: src.id });
       const audio = media.getAudioTracks()[0];
@@ -936,6 +948,11 @@
         list.push({ role: 'system', label: 'Звук системы', track: audio });
         systemAdded = true;
       }
+    }
+
+    if (procTrack) {
+      list.push({ role: 'system', label: 'Звук приложения', track: procTrack });
+      systemAdded = true;
     }
 
     if (opts.camera) {

@@ -39,6 +39,14 @@ contextBridge.exposeInMainWorld('sl', {
   logsTail: (count) => ipcRenderer.invoke('logs:tail', count),
   logsPath: () => ipcRenderer.invoke('logs:path'),
   clearLogs: () => ipcRenderer.invoke('logs:clear'),
+  procAudioInfo: () => ipcRenderer.invoke('proc-audio:info'),
+  procAudioList: () => ipcRenderer.invoke('proc-audio:list'),
+  procAudioStart: (pid) => ipcRenderer.invoke('proc-audio:start', pid),
+  procAudioStop: () => ipcRenderer.invoke('proc-audio:stop'),
+  onProcAudio: (cb) => {
+    ipcRenderer.on('proc-audio:chunk', (_e, buf) => cb({ type: 'chunk', buf }));
+    ipcRenderer.on('proc-audio:end', (_e, info) => cb({ type: 'end', ...info }));
+  },
   notify: (title, body) => ipcRenderer.invoke('app:notify', title, body),
   setZoom: (factor) => ipcRenderer.invoke('app:zoom', factor),
   pickFolder: () => ipcRenderer.invoke('app:pickFolder'),

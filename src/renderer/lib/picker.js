@@ -146,6 +146,42 @@
     return st.sources.filter((s) => st.selectedIds.has(s.id));
   }
 
+  /** Заполнить список приложений со звуком (Windows 11+). */
+  async function loadProcAudio() {
+    const sel = SL.$('#picker-audio-app');
+    if (!sel) return;
+    const info = SL.ProcAudio ? await SL.ProcAudio.info() : { available: false, supported: false };
+    if (!info || !info.available || !info.supported) {
+      sel.hidden = true;
+      sel.dataset.unsupported = '1';
+      return;
+    }
+    const res = await SL.ProcAudio.list();
+    if (!res || !res.ok || !res.apps || !res.apps.length) {
+      sel.hidden = true;
+      return;
+    }
+    sel.innerHTML = '';
+    const all = document.createElement('option');
+    all.value = '0';
+    all.textContent = 'Звук: весь системный';
+    sel.appendChild(all);
+    for (const app of res.apps) {
+      const opt = document.createElement('option');
+      opt.value = String(app.pid);
+      opt.textContent = 'Звук: ' + app.name;
+      sel.appendChild(opt);
+    }
+    sel.hidden = false;
+    sel.value = '0';
+  }
+
+  function selectedAudioApp() {
+    const sel = SL.$('#picker-audio-app');
+    if (!sel || sel.hidden) return 0;
+    return Number(sel.value) || 0;
+  }
+
   function updateFoot() {
     // Предупреждаем про эхо: без наушников голос собеседника попадёт в системный звук.
     try {
@@ -344,6 +380,7 @@
   }
 
   async function open(intent) {
+    loadProcAudio().catch(() => {});
     grab();
     st.intent = intent || 'new';
     st.kind = 'screen';
@@ -389,6 +426,7 @@
       camera: st.cameraOn ? { deviceId: st.cameraDeviceId || null } : null,
       mic: st.micOn ? { deviceId: st.micDeviceId || null } : null,
       systemAudio: el.audio.checked && SL.info.audioLoopback !== false,
+      audioAppPid: selectedAudioApp(),
       preset: el.preset.value,
     };
   }

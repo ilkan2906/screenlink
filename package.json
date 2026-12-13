@@ -1,7 +1,7 @@
 {
   "name": "screenlink",
   "productName": "ScreenLink",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "description": "Демонстрация экрана для друзей: выбор экрана или окна, звук системы, P2P без аккаунта.",
   "main": "src/main/main.js",
   "author": {
@@ -34,7 +34,7 @@
     "e2e": "electron . --e2e",
     "uishot": "electron . --uishot",
     "icons": "node tools/make-icons.js",
-    "dist": "electron-builder --win --publish never",
+    "dist": "node tools/build-native.js && electron-builder --win --publish never",
     "dist:all": "electron-builder -wml --publish never",
     "release": "electron-builder --win --publish always",
     "build:web": "node tools/build-web.js",
@@ -42,7 +42,8 @@
     "e2e:web": "electron . --e2e-web",
     "e2e:voice": "electron . --e2e-voice",
     "layout": "electron . --layout-check",
-    "ice": "electron . --ice-probe"
+    "ice": "electron . --ice-probe",
+    "build:native": "cmd /c \"call \\\"C:\\\\Program Files\\\\Microsoft Visual Studio\\\\18\\\\Community\\\\VC\\\\Auxiliary\\\\Build\\\\vcvars64.bat\\\" >nul && cd native\\\\wasapi-helper && build.bat\""
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
@@ -113,6 +114,15 @@
         "owner": "ilkan2906",
         "repo": "screenlink",
         "releaseType": "release"
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "native/bin",
+        "to": ".",
+        "filter": [
+          "wasapi-helper.exe"
+        ]
       }
     ]
   }
