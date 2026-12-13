@@ -817,7 +817,11 @@
       return { code, selfId };
     },
 
-    leave() {
+    leave(reason) {
+      if (SL.log) {
+        const where = new Error().stack.split('\n')[2] || '';
+        SL.log('[viewer] leave', reason || 'manual', where.trim().slice(0, 80));
+      }
       lastChallenge = null;
       lastSentState = '';
       stopStats();

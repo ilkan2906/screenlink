@@ -734,14 +734,33 @@
     notify();
   }
 
+  let rosterHeartbeat = null;
+
+  /** Раз в 5 секунд повторяем состав комнаты: ntfy периодически теряет сообщения. */
+  function startRosterHeartbeat() {
+    if (rosterHeartbeat) return;
+    rosterHeartbeat = setInterval(() => {
+      if (!signal) return;
+      if (!participants.size) return;
+      broadcastRoster(true);
+    }, 5000);
+  }
+
+  function stopRosterHeartbeat() {
+    if (rosterHeartbeat) clearInterval(rosterHeartbeat);
+    rosterHeartbeat = null;
+  }
+
   function startStats() {
     stopStats();
+    startRosterHeartbeat();
     statsTimer = setInterval(collectStats, 1000);
   }
 
   function stopStats() {
     if (statsTimer) clearInterval(statsTimer);
     statsTimer = null;
+    stopRosterHeartbeat();
   }
 
   /* ────────────────────────── уровни звука ────────────────────────── */

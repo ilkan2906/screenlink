@@ -636,6 +636,9 @@
     onViewerLost() {
       // Не дёргаем переподключение, если только что вошли, уже переподключаемся
       // или комната не активна. Иначе получается шторм join/bye.
+      // По умолчанию выключено: автоматический re-join давал шторм join/bye,
+      // пока не подтверждено, что именно обрывается. Включается в настройках.
+      if (SL.settings.autoReconnect !== true) return;
       if (!SL.Viewer.active || this._reconnecting) return;
       if (this._joinedAt && Date.now() - this._joinedAt < 10000) return;
       const code = SL.Viewer.code || this.currentCode();
@@ -2346,6 +2349,7 @@
           closeToTray: $('#set-tray').checked,
           forceRelay: $('#set-relay').checked,
           autoMic: !!($('#set-automic') || {}).checked,
+          autoReconnect: !!($('#set-autoreconnect') || {}).checked,
           uiScale: Number(($('#set-zoom') || {}).value) || 1,
           stunUrl: $('#set-stun').value.trim(),
           signaling: { server: $('#set-signal-server').value.trim() || SL.Signal.defaultServer },

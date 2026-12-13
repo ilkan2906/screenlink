@@ -316,6 +316,14 @@
       }
 
       async function postEverywhere(text) {
+        // Одна попытка + до 2 повторов: серверы ntfy периодически отвечают 5xx.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const results = await Promise.allSettled(servers.map((s) => postTo(s, text)));
+          const ok = results.some((r) => r.status === 'fulfilled');
+          if (ok) return true;
+          if (attempt < 2) await sleep(400 + attempt * 600);
+        }
+        if (SL.log) SL.log('[sig] send failed after retries');
         const results = await Promise.allSettled(servers.map((s) => postTo(s, text)));
         const ok = results.some((r) => r.status === 'fulfilled');
         if (ok) return true;
