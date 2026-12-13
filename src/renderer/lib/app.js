@@ -632,13 +632,16 @@
       }
     },
 
-    /** Соединение с комнатой пропало — пробуем вернуться сами. */
+    /** Соединение с комнатой пропало — пробуем вернуться сами (аккуратно). */
     onViewerLost() {
+      // Не дёргаем переподключение, если только что вошли, уже переподключаемся
+      // или комната не активна. Иначе получается шторм join/bye.
       if (!SL.Viewer.active || this._reconnecting) return;
+      if (this._joinedAt && Date.now() - this._joinedAt < 10000) return;
       const code = SL.Viewer.code || this.currentCode();
       if (!code) return;
       this._reconnecting = true;
-      const delays = [2000, 5000, 10000, 20000, 30000];
+      const delays = [4000, 8000, 15000, 25000];
       let attempt = 0;
       const tryJoin = async () => {
         attempt += 1;
@@ -646,7 +649,8 @@
         SL.toast('Связь пропала — переподключаюсь (' + attempt + '/' + delays.length + ')…', 'info', 3000);
         try {
           await SL.Viewer.join(code, SL.displayName());
-          await new Promise((r) => setTimeout(r, 1500));
+          this._joinedAt = Date.now();
+          await new Promise((r) => setTimeout(r, 2000));
           if (SL.Viewer.active) {
             this._reconnecting = false;
             SL.toast('Снова в комнате', 'ok', 3000);
@@ -2513,7 +2517,7 @@
           const img = new Image();
           const url = URL.createObjectURL(f);
           img.onload = () => {
-            const size = 96;
+            const size = 64;
             const canvas = document.createElement('canvas');
             canvas.width = size;
             canvas.height = size;
@@ -2521,7 +2525,7 @@
             const side = Math.min(img.width, img.height);
             ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
             URL.revokeObjectURL(url);
-            resolve(canvas.toDataURL('image/jpeg', 0.82));
+            resolve(canvas.toDataURL('image/jpeg', 0.7));
           };
           img.onerror = () => {
             URL.revokeObjectURL(url);

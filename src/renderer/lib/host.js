@@ -21,6 +21,7 @@
   const waitingRoom = new Map(); // vid -> { nick, at } — просят войти
   const peerStates = new Map(); // vid -> { mic, deaf }
   const roles = new Map(); // vid -> 'mod' | 'viewer'
+  let lastAvatarsJson = '';
   let lastSentState = '';
   const peerVersions = new Map(); // vid -> версия приложения
   let sources = [];
@@ -1008,10 +1009,14 @@
   }
 
   /** Рассылаем аватары отдельным сообщением (редко, чтобы не раздувать roster). */
-  function broadcastAvatars() {
+  function broadcastAvatars(force) {
     if (!signal) return;
     const list = [{ vid: selfId, a: (SL.settings.profile && SL.settings.profile.avatar) || '' }];
     for (const [vid, a] of Object.entries(SL.avatars)) if (a) list.push({ vid, a });
+    // Не отправляем одно и то же по кругу: только когда набор изменился.
+    const json = JSON.stringify(list);
+    if (!force && json === lastAvatarsJson) return;
+    lastAvatarsJson = json;
     signal.send({ t: 'avatars', list }).catch(() => {});
   }
 
