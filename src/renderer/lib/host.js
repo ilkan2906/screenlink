@@ -20,11 +20,16 @@
   const pendingAuth = new Map(); // vid -> { nonces, nick } — ждём ответ на пароль
   const waitingRoom = new Map(); // vid -> { nick, at } — просят войти
   const peerStates = new Map(); // vid -> { mic, deaf }
+  const roles = new Map(); // vid -> 'mod' | 'viewer'
   let lastSentState = '';
   const peerVersions = new Map(); // vid -> версия приложения
   let sources = [];
   let shareEpoch = 0;
-  let channels = [{ id: 'general', name: 'чат' }]; // растёт при каждой смене состава источников
+  let channels = [{ id: 'general', name: 'чат' }];
+  let guestPc = null; // наша демонстрация как зрителя
+  let guestStream = null;
+  let guestInPc = null; // чужая демонстрация, которую мы релеим
+  const guestTracks = []; // растёт при каждой смене состава источников
   let statsTimer = null;
   let meterTimer = null;
   let micMeterTimer = null;
@@ -423,6 +428,90 @@
 
     if (msg.t === 'voice-offer' || msg.t === 'voice-answer') {
       await SL.Voice.handleSignal(msg);
+      return;
+    }
+
+    if (msg.t === 'guest-ice') {
+      if (guestInPc) SL.applyIce(guestInPc, msg.cands);
+      return;
+    }
+
+    if (msg.t === 'guest-offer') {
+      // Зритель хочет показать свой экран — принимаем и релеим остальным.
+      if (!msg.from || !msg.sdp) return;
+      if (SL.log) SL.log('[host] guest share from', msg.from);
+      try {
+        if (guestInPc) guestInPc.close();
+        const pc = new RTCPeerConnection(SL.pcConfig());
+        guestInPc = pc;
+        pc.onicecandidate = (e) => {
+          if (!e.candidate) return;
+          signal
+            .send({ t: 'guest-ice', to: msg.from, cands: [{ c: e.candidate.candidate, m: e.candidate.sdpMid, i: e.candidate.sdpMLineIndex, u: e.candidate.usernameFragment }] })
+            .catch(() => {});
+        };
+        pc.ontrack = (event) => {
+          const track = event.track;
+          if (!track || guestTracks.some((t) => t.id === track.id)) return;
+          guestTracks.push(track);
+          if (SL.log) SL.log('[host] guest track -> relay to viewers', viewers.size);
+          // Добавляем дорожку во все соединения зрителей и пересогласуем.
+          for (const viewer of viewers.values()) {
+            try {
+              viewer.pc.addTrack(track, new MediaStream([track]));
+              sendOffer(viewer, true).catch(() => {});
+            } catch (err) {
+              if (SL.log) SL.log('[host] relay failed', String((err && err.message) || err));
+            }
+          }
+          if (SL.App && SL.App.onGuestTrack) SL.App.onGuestTrack(track, msg.nick || 'Гость');
+        };
+        pc.onconnectionstatechange = () => {
+          if (SL.log) SL.log('[host] guest pc', pc.connectionState);
+          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+            guestTracks.length = 0;
+            if (SL.App && SL.App.onGuestStop) SL.App.onGuestStop();
+          }
+        };
+        await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+        if (SL.flushIce) SL.flushIce(pc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await SL.waitIce(pc, 1200);
+        await signal.send({ t: 'guest-answer', to: msg.from, sdp: pc.localDescription.sdp });
+      } catch (err) {
+        if (SL.log) SL.log('[host] guest offer failed', String((err && err.message) || err));
+      }
+      return;
+    }
+
+    if (msg.t === 'guest-stop') {
+      guestTracks.length = 0;
+      if (guestInPc) {
+        try {
+          guestInPc.close();
+        } catch {
+          /* ignore */
+        }
+        guestInPc = null;
+      }
+      if (SL.App && SL.App.onGuestStop) SL.App.onGuestStop();
+      return;
+    }
+
+    if (msg.t === 'kick-req') {
+      // Кикать может хост и модераторы; модератор не может кикнуть хоста/модератора.
+      const fromRole = roles.get(msg.from) || 'viewer';
+      const targetRole = msg.vid === selfId ? 'host' : roles.get(msg.vid) || 'viewer';
+      if (fromRole === 'mod' && targetRole === 'viewer' && participants.has(msg.vid)) {
+        if (SL.log) SL.log('[host] kick-req от модератора', msg.from, '->', msg.vid);
+        signal.send({ t: 'kick', to: msg.vid, vid: msg.vid, reason: 'moderator' }).catch(() => {});
+        participants.delete(msg.vid);
+        peerStates.delete(msg.vid);
+        roles.delete(msg.vid);
+        dropViewer(msg.vid);
+        broadcastRoster(true);
+      }
       return;
     }
 
@@ -914,12 +1003,14 @@
       vid: selfId,
       nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
       host: true,
+      role: 'host',
       ...myState(),
     };
     const others = Array.from(participants.values()).map((p) => ({
       vid: p.vid,
       nick: p.nick,
       host: false,
+      role: roles.get(p.vid) || 'viewer',
       ver: peerVersions.get(p.vid) || '',
       ...(peerStates.get(p.vid) || { mic: 'off', deaf: false }),
     }));
@@ -1064,6 +1155,83 @@
         out.viewers.push(info);
       }
       return out;
+    },
+
+    /** Назначить роль участнику (только хост). */
+    setRole(vid, role) {
+      if (!vid || vid === selfId) return null;
+      const next = role === 'mod' ? 'mod' : 'viewer';
+      if (next === 'viewer') roles.delete(vid);
+      else roles.set(vid, next);
+      broadcastRoster(true);
+      return next;
+    },
+
+    getRole(vid) {
+      return vid === selfId ? 'host' : roles.get(vid) || 'viewer';
+    },
+
+    get roles() {
+      const out = { [selfId]: 'host' };
+      for (const [vid, role] of roles) out[vid] = role;
+      return out;
+    },
+
+    /** Демонстрация от зрителя: захватываем экран и отдаём поток хосту. */
+    async startGuestShare(opts = {}) {
+      if (!SL.Viewer.active) throw new Error('ты не в комнате');
+      const src = opts.source || null;
+      const media = await captureScreen(src && src.id ? src.id : 'screen:0:0', false);
+      const stream = new MediaStream(media.getVideoTracks());
+      const pc = new RTCPeerConnection(SL.pcConfig());
+      guestPc = pc;
+      guestStream = stream;
+      for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      if (SL.trickle) {
+        SL.trickle(pc, (payload) => SL.Viewer.sendRaw({ t: 'guest-ice', ...payload }).catch(() => {}));
+      }
+      pc.onconnectionstatechange = () => {
+        if (SL.log) SL.log('[guest] share state', pc.connectionState);
+        if (pc.connectionState === 'failed') {
+          SL.toast('Демонстрация не соединилась — нужен TURN или общая сеть', 'error', 6000);
+        }
+      };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await SL.waitIce(pc, 1200);
+      await SL.Viewer.sendRaw({ t: 'guest-offer', sdp: pc.localDescription.sdp, nick: SL.displayName() });
+      SL.toast('Демонстрация отправлена в комнату', 'ok', 3000);
+      return { ok: true, tracks: stream.getTracks().length };
+    },
+
+    stopGuestShare() {
+      if (guestPc) {
+        try {
+          guestPc.close();
+        } catch {
+          /* ignore */
+        }
+        guestPc = null;
+      }
+      if (guestStream) {
+        for (const t of guestStream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            /* ignore */
+          }
+        }
+        guestStream = null;
+      }
+      try {
+        SL.Viewer.sendRaw({ t: 'guest-stop' }).catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    },
+
+    get guestSharing() {
+      return !!guestPc;
     },
 
     get channels() {

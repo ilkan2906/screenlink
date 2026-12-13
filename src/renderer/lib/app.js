@@ -163,6 +163,8 @@
       // Масштаб интерфейса (для 4K/маленьких экранов).
       const scale = Number(SL.settings.uiScale) || 1;
       if (window.sl && window.sl.setZoom) window.sl.setZoom(scale);
+      // Приём личных сообщений (друзья).
+      SL.Friends.start((msg) => this.onDm(msg)).catch(() => {});
       // Ключи Cloudflare TURN живут 24 часа — обновляем заранее.
       this.refreshTurn(false).catch(() => {});
       this.renderProfile();
@@ -737,6 +739,163 @@
       }
     },
 
+    /** Друзья и личные сообщения. */
+    async openFriends() {
+      const modal = $('#modal-friends');
+      if (!modal) return;
+      modal.hidden = false;
+      const code = await SL.Friends.ensureCode();
+      const myCode = $('#my-friend-code');
+      if (myCode) myCode.textContent = code;
+      await SL.Friends.start((msg) => {
+        this.onDm(msg);
+      });
+      this.renderFriends();
+    },
+
+    renderFriends() {
+      const list = SL.Friends.list();
+      const box = $('#friends-items');
+      if (!box) return;
+      box.textContent = '';
+      if (!list.length) {
+        const li = document.createElement('li');
+        li.className = 'empty';
+        li.textContent = 'Пока никого — добавь друга по коду';
+        box.appendChild(li);
+        return;
+      }
+      for (const f of list) {
+        const li = document.createElement('li');
+        li.className = 'friend-item' + (this.dmWith === f.code ? ' is-active' : '');
+        li.textContent = f.nick;
+        const un = SL.Friends.unread(f.code);
+        if (un) {
+          const b = document.createElement('span');
+          b.className = 'friend-badge';
+          b.textContent = String(un);
+          li.appendChild(b);
+        }
+        li.onclick = () => this.openDm(f.code);
+        box.appendChild(li);
+      }
+    },
+
+    openDm(code) {
+      this.dmWith = code;
+      const friend = SL.Friends.list().find((f) => f.code === code);
+      const head = $('#dm-head');
+      if (head) head.textContent = (friend && friend.nick) || code;
+      SL.Friends.clearUnread(code);
+      const input = $('#dm-input');
+      const send = $('#dm-send');
+      if (input) {
+        input.disabled = false;
+        input.value = '';
+        input.focus();
+      }
+      if (send) send.disabled = false;
+      this.renderDm();
+      this.renderFriends();
+    },
+
+    renderDm() {
+      const box = $('#dm-list');
+      if (!box || !this.dmWith) return;
+      const list = SL.Friends.history(this.dmWith);
+      box.textContent = '';
+      if (!list.length) {
+        const li = document.createElement('li');
+        li.className = 'empty';
+        li.textContent = 'Сообщений пока нет';
+        box.appendChild(li);
+        return;
+      }
+      for (const m of list.slice(-100)) {
+        const li = document.createElement('li');
+        if (m.mine) li.className = 'mine';
+        const who = document.createElement('span');
+        who.className = 'chat-author';
+        who.textContent = (m.mine ? 'Ты' : m.nick || 'Друг') + ': ';
+        li.appendChild(who);
+        li.appendChild(document.createTextNode(m.text));
+        box.appendChild(li);
+      }
+      box.scrollTop = box.scrollHeight;
+    },
+
+    async sendDm() {
+      const input = $('#dm-input');
+      const text = input ? input.value.trim() : '';
+      if (!text || !this.dmWith) return;
+      if (input) input.value = '';
+      SL.Friends.pushHistory(this.dmWith, { mine: true, text, at: Date.now() });
+      this.renderDm();
+      try {
+        await SL.Friends.send(this.dmWith, text);
+      } catch (err) {
+        SL.toast('Не удалось отправить: ' + ((err && err.message) || err), 'error', 5000);
+      }
+    },
+
+    onDm(msg) {
+      SL.Friends.pushHistory(msg.code, { mine: false, nick: msg.nick, text: msg.text, at: msg.at });
+      if (this.dmWith === msg.code && !$('#modal-friends').hidden) this.renderDm();
+      this.renderFriends();
+      this.trayNotify(msg.nick || 'Друг', msg.text);
+    },
+
+    /** Меню участника: роли и кик. */
+    openRoleMenu(person, anchor, isMe) {
+      if (isMe) return;
+      const isOwner = !!(SL.Host.code || SL.Host.voiceOnly || SL.Host.sharing);
+      const myRole = isOwner ? 'host' : (SL.Viewer.myRole || 'viewer');
+      const canPromote = isOwner;
+      const canKick = isOwner || myRole === 'mod';
+      if (!canPromote && !canKick) return;
+      const old = $('#role-menu');
+      if (old) old.remove();
+
+      const menu = document.createElement('div');
+      menu.id = 'role-menu';
+      menu.className = 'role-menu';
+      const role = person.role || 'viewer';
+
+      const add = (label, fn) => {
+        const b = document.createElement('button');
+        b.className = 'role-item';
+        b.textContent = label;
+        b.onclick = () => {
+          menu.remove();
+          fn();
+        };
+        menu.appendChild(b);
+      };
+
+      if (canPromote) {
+        if (role !== 'mod') add('Сделать модератором', () => SL.Host.setRole(person.vid, 'mod'));
+        if (role === 'mod') add('Снять модератора', () => SL.Host.setRole(person.vid, 'viewer'));
+      }
+      if (canKick && role !== 'host' && !(role === 'mod' && myRole !== 'host')) {
+        add('Исключить из комнаты', () => {
+          if (isOwner) SL.Host.kick(person.vid);
+          else SL.Viewer.requestKick(person.vid);
+        });
+      }
+      if (!menu.children.length) return;
+      document.body.appendChild(menu);
+      const r = anchor.getBoundingClientRect();
+      menu.style.left = Math.min(window.innerWidth - 200, Math.max(8, r.left - 60)) + 'px';
+      menu.style.top = Math.min(window.innerHeight - 120, r.bottom + 4) + 'px';
+      const close = (ev) => {
+        if (!menu.contains(ev.target)) {
+          menu.remove();
+          document.removeEventListener('mousedown', close);
+        }
+      };
+      setTimeout(() => document.addEventListener('mousedown', close), 0);
+    },
+
     /** Ключ истории чата: комната + канал. */
     chatKey(channel) {
       return (this.currentCode() || 'lobby') + '#' + (channel || this.channel || 'general');
@@ -1068,7 +1227,8 @@
             av.textContent = SL.initials(person.nick);
             const name = document.createElement('span');
             name.className = 'participant-name';
-            name.textContent = person.nick + (person.host ? ' · хост' : '') + (isMe ? ' (ты)' : '');
+            const roleMark = person.host ? ' · хост' : person.role === 'mod' ? ' · модератор' : '';
+          name.textContent = person.nick + roleMark + (isMe ? ' (ты)' : '');
             card.append(av, name);
             box.appendChild(card);
             continue;
@@ -1124,6 +1284,22 @@
           fill.style.width = Math.round(level * 100) + '%';
           lvl.appendChild(fill);
           right.appendChild(lvl);
+
+          if (!isMe && person.vid) {
+            const isOwner = !!(SL.Host.code || SL.Host.voiceOnly || SL.Host.sharing);
+            const myRole = isOwner ? 'host' : (SL.Viewer.myRole || 'viewer');
+            if (isOwner || myRole === 'mod') {
+              const more = document.createElement('button');
+              more.className = 'participant-btn';
+              more.title = 'Роли и действия';
+              more.textContent = '⋯';
+              more.onclick = (ev) => {
+                ev.stopPropagation();
+                this.openRoleMenu(person, more, false);
+              };
+              right.appendChild(more);
+            }
+          }
 
           if (!isMe && isOwner) {
             const kick = document.createElement('button');
@@ -1819,6 +1995,7 @@
       this.on('#chan-new-ok-watch', 'click', () => createFrom('#chan-new-name-watch', '#chan-new-watch'));
       this.on('#chan-new-name', 'keydown', (e) => { if (e.key === 'Enter') createFrom('#chan-new-name', '#chan-new'); });
       this.on('#chan-new-name-watch', 'keydown', (e) => { if (e.key === 'Enter') createFrom('#chan-new-name-watch', '#chan-new-watch'); });
+      this.on('#ctl-guest-share', 'click', () => this.toggleGuestShare());
       this.on('#ctl-draw', 'click', () => this.toggleDraw());
       this.on('#ann-pen', 'click', () => this.setAnnTool('pen'));
       this.on('#ann-arrow', 'click', () => this.setAnnTool('arrow'));
@@ -2122,6 +2299,24 @@
     wireSettings() {
       const modal = $('#modal-settings');
       this.on('#btn-settings', 'click', () => this.openSettings());
+      this.on('#btn-friends', 'click', () => this.openFriends());
+      this.on('#friend-add', 'click', async () => {
+        const codeInput = $('#friend-code');
+        const nickInput = $('#friend-nick');
+        try {
+          await SL.Friends.add(codeInput.value, nickInput.value);
+          if (codeInput) codeInput.value = '';
+          if (nickInput) nickInput.value = '';
+          this.renderFriends();
+          SL.toast('Друг добавлен', 'ok', 2500);
+        } catch (err) {
+          SL.toast(String((err && err.message) || err), 'error', 4000);
+        }
+      });
+      this.on('#dm-send', 'click', () => this.sendDm());
+      this.on('#dm-input', 'keydown', (e) => {
+        if (e.key === 'Enter') this.sendDm();
+      });
       modal.addEventListener('click', (e) => {
         if (e.target === modal || e.target.closest('[data-close]')) modal.hidden = true;
       });
@@ -2963,6 +3158,26 @@
       const key = SL.App.chatKey(prev);
       SL.App.setChannel(current);
       return { before, after, created: after > before, switched, key };
+    },
+
+    /** Проверка ролей, друзей и гостевой демонстрации (API и хранилище). */
+    async socialTest() {
+      const code = await SL.Friends.ensureCode();
+      await SL.Friends.add('ABCDEFGH', 'Тест');
+      const list = SL.Friends.list();
+      const hist = SL.Friends.pushHistory('ABCDEFGH', { mine: true, text: 'привет', at: Date.now() });
+      SL.Friends.clearUnread('ABCDEFGH');
+      const hist2 = SL.Friends.history('ABCDEFGH');
+      await SL.Friends.remove('ABCDEFGH');
+      return {
+        code,
+        codeLen: code.length,
+        friendsAdded: list.some((f) => f.code === 'ABCDEFGH'),
+        history: hist.length,
+        historyRestored: hist2.length >= 1,
+        roleApi: typeof SL.Host.setRole === 'function' && typeof SL.Viewer.requestKick === 'function',
+        guestApi: typeof SL.Host.startGuestShare === 'function' && typeof SL.Player.addGuestTrack === 'function',
+      };
     },
 
     async annTest() {

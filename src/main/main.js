@@ -889,6 +889,7 @@ async function runUiShot(win) {
     result.turnTest = await win.webContents.executeJavaScript('SL.test.turnTest()', true);
     result.ann = await win.webContents.executeJavaScript('SL.test.annTest()', true);
     result.channels = await win.webContents.executeJavaScript('SL.test.channelsTest()', true);
+    result.social = await win.webContents.executeJavaScript('SL.test.socialTest()', true);
     await shot('ui-share');
 
     result.watch = await win.webContents.executeJavaScript('SL.test.uiWatch()', true);

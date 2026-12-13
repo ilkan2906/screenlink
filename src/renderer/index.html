@@ -116,6 +116,9 @@
         <button class="btn btn--tiny btn--update" id="btn-update" title="Проверить обновления">
           <svg class="ic"><use href="#i-download" /></svg><span id="update-label">Обновления</span>
         </button>
+        <button class="icon-btn" id="btn-friends" title="Друзья и личные сообщения">
+          <svg class="ic"><use href="#i-users" /></svg>
+        </button>
         <button class="icon-btn" id="btn-settings" title="Настройки">
           <svg class="ic"><use href="#i-gear" /></svg>
         </button>
@@ -605,6 +608,10 @@
             </div>
 
             <div class="room-controls" id="watch-controls">
+              <button class="ctl-btn" id="ctl-guest-share" title="Показать свой экран в комнате">
+                <svg class="ic"><use href="#i-monitor" /></svg>
+                <span>Экран</span>
+              </button>
               <button class="ctl-btn" id="ctl-mic-watch" title="Микрофон">
                 <svg class="ic"><use href="#i-mic" /></svg>
                 <span>Микрофон</span>
@@ -650,6 +657,37 @@
       </section>
     </main>
 
+
+    <!-- друзья и личные сообщения -->
+    <div class="modal" id="modal-friends" hidden>
+      <div class="modal-card" role="dialog" aria-label="Друзья">
+        <div class="modal-head">
+          <h3>Друзья</h3>
+          <span class="pill" id="my-friend-code" title="Твой личный код">········</span>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+        <div class="friends-body">
+          <aside class="friends-list">
+            <div class="friends-add">
+              <input class="input" id="friend-code" maxlength="9" placeholder="код друга" />
+              <input class="input" id="friend-nick" maxlength="24" placeholder="имя" />
+              <button class="btn btn--tiny btn--discord" id="friend-add">Добавить</button>
+            </div>
+            <ul id="friends-items"><li class="empty">Пока никого — добавь друга по коду</li></ul>
+          </aside>
+          <section class="dm-pane" id="dm-pane">
+            <div class="dm-head" id="dm-head">Выбери друга</div>
+            <ul class="chat" id="dm-list"><li class="empty">Личные сообщения</li></ul>
+            <div class="chat-row">
+              <input class="input" id="dm-input" placeholder="Сообщение…" maxlength="1000" disabled />
+              <button class="btn btn--tiny btn--discord" id="dm-send" disabled>Отпр.</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
 
     <!-- мастер сети -->
     <div class="modal" id="modal-net" hidden>
@@ -1122,6 +1160,7 @@
     <script src="lib/player.js"></script>
     <script src="lib/host.js"></script>
     <script src="lib/noise.js"></script>
+    <script src="lib/friends.js"></script>
     <script src="lib/ann.js"></script>
     <script src="lib/voice.js"></script>
     <script src="lib/viewer.js"></script>

@@ -371,7 +371,66 @@
 
   /* ── публичный API ── */
 
+  const guestTiles = new Map(); // id -> { track, el, nick }
+
+  function renderGuestTiles() {
+    const tiles = SL.$('#player-tiles');
+    if (!tiles) return;
+    for (const [id, g] of guestTiles) {
+      let box = document.getElementById('guest-' + id);
+      if (!box) {
+        box = document.createElement('div');
+        box.className = 'tile';
+        box.id = 'guest-' + id;
+        const video = document.createElement('video');
+        video.autoplay = true;
+        video.playsInline = true;
+        video.muted = true;
+        video.style.width = '100%';
+        video.style.height = '100%';
+        video.style.objectFit = 'contain';
+        video.srcObject = new MediaStream([g.track]);
+        box.appendChild(video);
+        const label = document.createElement('span');
+        label.className = 'tile-label';
+        label.textContent = g.nick;
+        box.appendChild(label);
+        tiles.hidden = false;
+        tiles.appendChild(box);
+        g.el = box;
+        video.play().catch(() => {});
+      }
+    }
+  }
+
   SL.Player = {
+    /** Показать чужую (гостевую) демонстрацию плиткой. */
+    addGuestTrack(track, nick) {
+      if (!track) return;
+      guestTiles.set(track.id, { track, nick: nick || 'Гость', el: null });
+      renderGuestTiles();
+      try {
+        SL.Player.setMode('grid');
+      } catch {
+        /* ignore */
+      }
+    },
+
+    removeGuestTracks() {
+      for (const [, g] of guestTiles) {
+        if (g.el) {
+          const v = g.el.querySelector('video');
+          if (v) v.srcObject = null;
+          g.el.remove();
+        }
+      }
+      guestTiles.clear();
+    },
+
+    get guestCount() {
+      return guestTiles.size;
+    },
+
     init() {
       grab();
       if (!el.stage) return;

@@ -532,6 +532,33 @@
     get hasMic() {
       return !!(SL.Voice && SL.Voice.micOn);
     },
+    /** Попросить хоста исключить участника (для модераторов). */
+    async requestKick(vid) {
+      if (!signal || !vid) return false;
+      await signal.send({ t: 'kick-req', vid }).catch(() => {});
+      return true;
+    },
+
+    /** Отправить произвольное сообщение сигнализации (для гостевой демонстрации). */
+    async sendRaw(obj) {
+      if (!signal) throw new Error('нет соединения с комнатой');
+      return signal.send(obj);
+    },
+
+    get myId() {
+      return selfId;
+    },
+
+    get hostId() {
+      return hostId;
+    },
+
+    /** Своя роль в комнате (для прав в интерфейсе). */
+    get myRole() {
+      const me = (roster || []).find((p) => p && p.vid === selfId);
+      return (me && me.role) || 'viewer';
+    },
+
     get channels() {
       return channels.slice();
     },

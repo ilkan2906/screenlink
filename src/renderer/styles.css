@@ -2546,3 +2546,49 @@ select[multiple] option { padding: 4px 6px; border-radius: 6px; }
 .chan-list { display: flex; flex-direction: column; gap: 2px; }
 .chan-new { display: flex; gap: 6px; padding: 4px 2px; }
 .chan-new .input { height: 30px; font-size: 13px; }
+
+.role-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 186px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #232428;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+.role-item {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #e6e8ef;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.role-item:hover { background: rgba(255, 255, 255, 0.08); }
+
+.friends-body { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; padding: 14px; min-height: 320px; }
+.friends-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.friends-add { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.friends-add .btn { grid-column: span 2; }
+.friends-add .input { height: 32px; font-size: 13px; }
+#friends-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; overflow: auto; max-height: 300px; }
+.friend-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 8px;
+  border: 1px solid transparent; background: rgba(255,255,255,0.03); cursor: pointer; font-size: 13px;
+}
+.friend-item:hover { background: rgba(255,255,255,0.07); }
+.friend-item.is-active { border-color: rgba(124,92,255,0.55); background: rgba(124,92,255,0.16); }
+.friend-badge { margin-left: auto; background: #ed4245; color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 6px; }
+.dm-pane { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.dm-head { font-weight: 650; font-size: 14px; padding: 4px 2px; }
+.dm-pane .chat { flex: 1; max-height: none; overflow: auto; margin: 0; }
+.dm-pane .chat li.mine { background: rgba(124,92,255,0.18); }
+@media (max-width: 760px) {
+  .friends-body { grid-template-columns: 1fr; }
+}
