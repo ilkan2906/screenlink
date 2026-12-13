@@ -23,7 +23,8 @@
   let lastSentState = '';
   const peerVersions = new Map(); // vid -> версия приложения
   let sources = [];
-  let shareEpoch = 0; // растёт при каждой смене состава источников
+  let shareEpoch = 0;
+  let channels = [{ id: 'general', name: 'чат' }]; // растёт при каждой смене состава источников
   let statsTimer = null;
   let meterTimer = null;
   let micMeterTimer = null;
@@ -425,6 +426,22 @@
       return;
     }
 
+    if (msg.t === 'chan-add') {
+      const id = String(msg.id || '').slice(0, 16);
+      const name = String(msg.name || '').trim().slice(0, 24);
+      if (id && name && !channels.some((c) => c.id === id)) {
+        channels.push({ id, name });
+        broadcastRoster(true);
+      }
+      return;
+    }
+
+    if (msg.t === 'avatar') {
+      if (msg.a) SL.avatars[msg.from] = msg.a;
+      broadcastAvatars();
+      return;
+    }
+
     if (msg.t === 'state') {
       peerStates.set(msg.from, { mic: msg.mic || 'off', deaf: !!msg.deaf });
       broadcastRoster();
@@ -517,6 +534,7 @@
 
       // Видео отправляем только когда есть что показывать — комната живёт и без него.
       if (sources.length) await addViewer(msg.vid, nick);
+      broadcastAvatars();
       return;
     }
 
@@ -883,6 +901,14 @@
     return { mic: micOn ? (muted ? 'muted' : 'on') : 'off', deaf: !!(SL.Voice && SL.Voice.masterMuted) };
   }
 
+  /** Рассылаем аватары отдельным сообщением (редко, чтобы не раздувать roster). */
+  function broadcastAvatars() {
+    if (!signal) return;
+    const list = [{ vid: selfId, a: (SL.settings.profile && SL.settings.profile.avatar) || '' }];
+    for (const [vid, a] of Object.entries(SL.avatars)) if (a) list.push({ vid, a });
+    signal.send({ t: 'avatars', list }).catch(() => {});
+  }
+
   function rosterList() {
     const me = {
       vid: selfId,
@@ -918,6 +944,7 @@
       .send({
         t: 'roster',
         peers,
+        channels,
         sharing: sources.length > 0,
         code,
         room: { name: roomName },
@@ -1039,6 +1066,17 @@
       return out;
     },
 
+    get channels() {
+      return channels.slice();
+    },
+
+    async addChannel(id, name) {
+      if (!id || !name || channels.some((c) => c.id === id)) return channels;
+      channels.push({ id, name });
+      broadcastRoster(true);
+      return channels;
+    },
+
     get signalState() {
       if (!signal) return { online: 0, total: 0, servers: [] };
       const servers = signal.serverStates ? signal.serverStates() : [];
@@ -1092,6 +1130,7 @@
         signal = await SL.Signal.open({
           code,
           role: 'host',
+          password: (SL.settings && SL.settings.roomPassword) || '',
           onMessage: onSignal,
           onStatus: (state) => {
             if (state === 'error' && SL.App && SL.App.onSignalError) SL.App.onSignalError();
@@ -1177,11 +1216,17 @@
     },
 
     /** Текст в чат комнаты (идёт через сигнализацию, не через медиаканал). */
-    async sendChat(text) {
+    async sendChat(text, channel) {
       if (!signal) return false;
       const clean = String(text || '').slice(0, 400).trim();
       if (!clean) return false;
-      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
+      await signal.send({
+        t: 'chat',
+        ch: channel || 'general',
+        text: clean,
+        at: Date.now(),
+        nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост',
+      });
       return true;
     },
 
@@ -1218,6 +1263,23 @@
       startStats();
       startAdaptive();
 
+      // Слой рисования поверх демонстрации (виден зрителям через data-канал).
+      if (SL.Ann) {
+        SL.Ann.init({
+          host: true,
+          send: (payload) => {
+            for (const v of viewers.values()) {
+              if (v.chan && v.chan.readyState === 'open') {
+                try {
+                  v.chan.send(JSON.stringify(payload));
+                } catch {
+                  /* ignore */
+                }
+              }
+            }
+          },
+        });
+      }
       for (const p of participants.values()) await addViewer(p.vid, p.nick);
       if (hasRole('system') && SL.toast && !SL.__sysAudioHint) {
         SL.__sysAudioHint = true;
@@ -1471,6 +1533,12 @@
         notify();
       };
       recorder.start(1000);
+      // Предупреждаем участников, что идёт запись.
+      try {
+        await signal.send({ t: 'rec', on: true, by: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Хост' });
+      } catch {
+        /* ignore */
+      }
       SL.toast('Запись: экран + системный звук + голос', 'ok', 2800);
       notify();
       return true;
@@ -1480,6 +1548,11 @@
       if (!recorder) return;
       const rec = recorder;
       recorder = null;
+      try {
+        signal.send({ t: 'rec', on: false }).catch(() => {});
+      } catch {
+        /* ignore */
+      }
       try {
         rec.stop();
       } catch {

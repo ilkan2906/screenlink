@@ -39,6 +39,9 @@ contextBridge.exposeInMainWorld('sl', {
   logsTail: (count) => ipcRenderer.invoke('logs:tail', count),
   logsPath: () => ipcRenderer.invoke('logs:path'),
   clearLogs: () => ipcRenderer.invoke('logs:clear'),
+  notify: (title, body) => ipcRenderer.invoke('app:notify', title, body),
+  setZoom: (factor) => ipcRenderer.invoke('app:zoom', factor),
+  pickFolder: () => ipcRenderer.invoke('app:pickFolder'),
   turnCloudflare: (keyId, token) => ipcRenderer.invoke('turn:cloudflare', keyId, token),
   testResult: (data) => ipcRenderer.send('test:result', data),
 });

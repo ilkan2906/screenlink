@@ -8,10 +8,11 @@
   let controlState = 'none';
   let chatLog = [];
   let chatRoom = '';
+  let channelId = 'general';
 
   // Чат живёт в localStorage по коду комнаты: не стирается при выходе/возврате.
   const CHAT_KEY = 'screenlink.chat.v1';
-  const CHAT_MAX = 200;
+  const CHAT_MAX = 1000;
   let chatStores = {};
   const loadChatStores = () => {
     try {
@@ -118,6 +119,13 @@
   });
 
   const App = (SL.App = {
+    get channel() {
+      return channelId;
+    },
+    set channel(v) {
+      channelId = String(v || 'general');
+    },
+
     levels: { system: 0, mic: 0 },
 
     async init() {
@@ -152,6 +160,9 @@
       window.sl && SL.Viewer.setControlHooks && null;
       this.applyAudioDevices();
       if (SL.Noise && SL.settings.micGain) SL.Noise.setGain(SL.settings.micGain);
+      // Масштаб интерфейса (для 4K/маленьких экранов).
+      const scale = Number(SL.settings.uiScale) || 1;
+      if (window.sl && window.sl.setZoom) window.sl.setZoom(scale);
       // Ключи Cloudflare TURN живут 24 часа — обновляем заранее.
       this.refreshTurn(false).catch(() => {});
       this.renderProfile();
@@ -270,22 +281,36 @@
         const inRoom = !!(SL.Host.code || SL.Viewer.active);
         if (!inRoom) return;
 
-        if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') {
+        const hk = SL.settings.hotkeys || {};
+        const hit = (combo, def) => {
+          const c = combo && combo.code ? combo : def;
+          return (
+            e.code === c.code &&
+            !!e.ctrlKey === !!c.ctrl &&
+            !!e.shiftKey === !!c.shift &&
+            !!e.altKey === !!c.alt
+          );
+        };
+        if (hit(hk.mic, { code: 'KeyM', ctrl: true, shift: true })) {
           e.preventDefault();
           this.toggleMic();
           return;
         }
-        if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
+        if (hit(hk.sound, { code: 'KeyD', ctrl: true, shift: true })) {
           e.preventDefault();
           this.toggleMasterMute();
           return;
         }
         // Push-to-talk: удерживаем клавишу — говорим.
+        const pttCombo = (SL.settings.hotkeys && SL.settings.hotkeys.ptt) || { code: 'KeyV', ctrl: false, shift: false, alt: false };
         if (
           SL.settings.pttEnabled !== false &&
-          e.code === 'KeyV' &&
+          e.code === pttCombo.code &&
           !e.repeat &&
-          !e.ctrlKey && !e.altKey && !e.metaKey
+          !!e.ctrlKey === !!pttCombo.ctrl &&
+          !!e.altKey === !!pttCombo.alt &&
+          !!e.shiftKey === !!pttCombo.shift &&
+          !e.metaKey
         ) {
           const micOn = SL.Voice && SL.Voice.micOn;
           if (!micOn) return;
@@ -298,7 +323,8 @@
       });
 
       document.addEventListener('keyup', (e) => {
-        if (!pttHeld || e.code !== 'KeyV') return;
+        const pttComboUp = (SL.settings.hotkeys && SL.settings.hotkeys.ptt) || { code: 'KeyV' };
+        if (!pttHeld || e.code !== pttComboUp.code) return;
         pttHeld = false;
         if (SL.Voice && SL.Voice.micOn) {
           SL.Voice.setMuted(true);
@@ -386,6 +412,7 @@
       SL.Player.clear();
       knownPeers = new Map();
       this._autoMicDone = false;
+      this._reconnecting = false;
       this.renderChat();
       const voice = $('#voice-room');
       if (voice) voice.hidden = true;
@@ -447,12 +474,58 @@
       const codeEl = $('#voice-code');
       if (codeEl) codeEl.textContent = this.currentCode() ? SL.formatCode(this.currentCode()) : '····-····';
       this.renderRail();
+      this.renderChannels();
       this.syncChannelState();
       this.loadRoomChat();
       if (inRoom) this.autoEnableMic();
     },
 
     /** Активность голосового канала в списке каналов. */
+    /** Список текстовых каналов комнаты. */
+    getChannels() {
+      const isOwner = SL.Host.voiceOnly || SL.Host.sharing || !!SL.Host.code;
+      const list = isOwner ? SL.Host.channels : SL.Viewer.channels;
+      return Array.isArray(list) && list.length ? list : [{ id: 'general', name: 'чат' }];
+    },
+
+    renderChannels() {
+      const list = this.getChannels();
+      if (!list.some((c) => c.id === this.channel)) this.channel = list[0].id;
+      for (const boxId of ['#chan-list', '#chan-list-watch']) {
+        const box = $(boxId);
+        if (!box) continue;
+        box.textContent = '';
+        for (const ch of list) {
+          const btn = document.createElement('button');
+          btn.className = 'chan' + (ch.id === this.channel ? ' is-active' : '');
+          btn.innerHTML = '<span class="chan-ico">#</span><span class="chan-name"></span>';
+          btn.querySelector('.chan-name').textContent = ch.name;
+          btn.onclick = () => this.setChannel(ch.id);
+          box.appendChild(btn);
+        }
+      }
+    },
+
+    setChannel(id) {
+      if (!id || id === this.channel) return;
+      this.channel = id;
+      chatRoom = '';
+      this.loadRoomChat();
+      this.renderChannels();
+    },
+
+    /** Создать текстовый канал (хост создаёт, зритель просит хоста). */
+    async createChannel(name) {
+      const clean = String(name || '').trim().slice(0, 24);
+      if (!clean) return;
+      const id = 'c' + Math.random().toString(36).slice(2, 7);
+      const isOwner = !!(SL.Host.code || SL.Host.voiceOnly || SL.Host.sharing);
+      if (isOwner) await SL.Host.addChannel(id, clean);
+      else if (SL.Viewer.addChannel) await SL.Viewer.addChannel(id, clean);
+      this.channel = id;
+      this.renderChannels();
+    },
+
     /** Включить микрофон при входе в комнату (если так настроено). */
     async autoEnableMic() {
       if (SL.settings.autoMic === false) return;
@@ -544,7 +617,7 @@
 
     onShot(msg) {
       if (!msg || !msg.data) return;
-      this.pushChat({ nick: msg.nick || 'Гость', image: msg.data, at: Date.now() });
+      this.pushChat({ nick: msg.nick || 'Гость', image: msg.data, at: Date.now() }, msg.ch);
     },
 
     broadcastMyState() {
@@ -555,6 +628,38 @@
       } catch {
         /* ignore */
       }
+    },
+
+    /** Соединение с комнатой пропало — пробуем вернуться сами. */
+    onViewerLost() {
+      if (!SL.Viewer.active || this._reconnecting) return;
+      const code = SL.Viewer.code || this.currentCode();
+      if (!code) return;
+      this._reconnecting = true;
+      const delays = [2000, 5000, 10000, 20000, 30000];
+      let attempt = 0;
+      const tryJoin = async () => {
+        attempt += 1;
+        if (!this._reconnecting) return;
+        SL.toast('Связь пропала — переподключаюсь (' + attempt + '/' + delays.length + ')…', 'info', 3000);
+        try {
+          await SL.Viewer.join(code, SL.displayName());
+          await new Promise((r) => setTimeout(r, 1500));
+          if (SL.Viewer.active) {
+            this._reconnecting = false;
+            SL.toast('Снова в комнате', 'ok', 3000);
+            return;
+          }
+        } catch (err) {
+          if (SL.log) SL.log('[app] reconnect failed', String((err && err.message) || err));
+        }
+        if (attempt < delays.length) setTimeout(tryJoin, delays[attempt - 1]);
+        else {
+          this._reconnecting = false;
+          SL.toast('Не удалось вернуться в комнату — зайди по коду заново', 'error', 6000);
+        }
+      };
+      setTimeout(tryJoin, delays[0]);
     },
 
     async sendChat(text, which) {
@@ -619,28 +724,47 @@
     },
 
     /** Добавить сообщение и сохранить историю этой комнаты. */
-    pushChat(entry) {
-      const code = this.currentCode() || 'lobby';
-      if (chatRoom && chatRoom !== code) {
-        chatRoom = code;
-        chatLog = chatStores[code] || [];
+    /** Уведомление в системе (не спамим чаще раза в 5 секунд). */
+    trayNotify(title, body) {
+      try {
+        if (document.hasFocus()) return;
+        const now = Date.now();
+        if (this._lastNotifyAt && now - this._lastNotifyAt < 5000) return;
+        this._lastNotifyAt = now;
+        if (window.sl && window.sl.notify) window.sl.notify(title, String(body || '').slice(0, 120));
+      } catch {
+        /* ignore */
       }
-      chatLog.push(entry);
-      while (chatLog.length > CHAT_MAX) chatLog.shift();
-      chatRoom = code;
-      chatStores[code] = chatLog;
-      // Держим не больше 20 комнат истории.
-      const codes = Object.keys(chatStores);
-      if (codes.length > 20) {
-        for (const old of codes.slice(0, codes.length - 20)) delete chatStores[old];
+    },
+
+    /** Ключ истории чата: комната + канал. */
+    chatKey(channel) {
+      return (this.currentCode() || 'lobby') + '#' + (channel || this.channel || 'general');
+    },
+
+    pushChat(entry, channel) {
+      const code = this.chatKey(channel);
+      const isCurrent = !channel || channel === this.channel;
+      let list = chatStores[code] || [];
+      list.push(entry);
+      while (list.length > CHAT_MAX) list.shift();
+      chatStores[code] = list;
+      if (isCurrent) {
+        chatLog = list;
+        chatRoom = code;
+        this.renderChat();
+      }
+      // Держим не больше 20 «комната#канал» историй.
+      const keys = Object.keys(chatStores);
+      if (keys.length > 20) {
+        for (const old of keys.slice(0, keys.length - 20)) delete chatStores[old];
       }
       saveChatStores();
-      this.renderChat();
     },
 
     /** Подхватить историю чата при входе в комнату. */
     loadRoomChat() {
-      const code = this.currentCode() || 'lobby';
+      const code = this.chatKey();
       if (code === chatRoom) return;
       chatRoom = code;
       chatLog = chatStores[code] || [];
@@ -649,7 +773,7 @@
 
     /** Очистить историю текущей комнаты (по кнопке). */
     clearRoomChat() {
-      const code = this.currentCode() || 'lobby';
+      const code = this.chatKey();
       chatStores[code] = [];
       if (chatRoom === code) chatLog = [];
       saveChatStores();
@@ -1681,6 +1805,36 @@
       this.on('#btn-check-room', 'click', () => this.checkRoom());
       this.on('#btn-voice-diag', 'click', () => this.showVoiceDiag());
       this.on('#btn-share-diag', 'click', () => this.showShareDiag());
+      this.on('#chan-add', 'click', () => { const r = $('#chan-new'); if (r) { r.hidden = !r.hidden; const i = $('#chan-new-name'); if (i) i.focus(); } });
+      this.on('#chan-add-watch', 'click', () => { const r = $('#chan-new-watch'); if (r) { r.hidden = !r.hidden; const i = $('#chan-new-name-watch'); if (i) i.focus(); } });
+      const createFrom = async (inputId, rowId) => {
+        const input = $(inputId);
+        const name = input ? input.value : '';
+        if (input) input.value = '';
+        const row = $(rowId);
+        if (row) row.hidden = true;
+        await this.createChannel(name);
+      };
+      this.on('#chan-new-ok', 'click', () => createFrom('#chan-new-name', '#chan-new'));
+      this.on('#chan-new-ok-watch', 'click', () => createFrom('#chan-new-name-watch', '#chan-new-watch'));
+      this.on('#chan-new-name', 'keydown', (e) => { if (e.key === 'Enter') createFrom('#chan-new-name', '#chan-new'); });
+      this.on('#chan-new-name-watch', 'keydown', (e) => { if (e.key === 'Enter') createFrom('#chan-new-name-watch', '#chan-new-watch'); });
+      this.on('#ctl-draw', 'click', () => this.toggleDraw());
+      this.on('#ann-pen', 'click', () => this.setAnnTool('pen'));
+      this.on('#ann-arrow', 'click', () => this.setAnnTool('arrow'));
+      this.on('#ann-rect', 'click', () => this.setAnnTool('rect'));
+      this.on('#ann-clear', 'click', () => SL.Ann && SL.Ann.clear());
+      this.on('#ann-color', 'input', (e) => SL.Ann && SL.Ann.setColor(e.target.value));
+      this.on('#btn-net-wizard', 'click', () => this.openNetWizard());
+      this.on('#btn-net-wizard-viewer', 'click', () => this.openNetWizard());
+      this.on('#btn-net-run', 'click', () => this.runNetWizard());
+      this.on('#btn-net-copy', 'click', () => {
+        const log = $('#net-log');
+        if (log && window.sl && window.sl.copy) {
+          window.sl.copy(log.textContent || '');
+          SL.toast('Отчёт скопирован', 'ok', 2200);
+        }
+      });
       this.on('#btn-share-diag-viewer', 'click', () => this.showShareDiag(true));
       this.on('#chan-chat', 'click', () => { const i = $('#chat-input'); if (i) i.focus(); });
       this.on('#chan-voice', 'click', () => this.toggleMic());
@@ -1704,6 +1858,7 @@
       this.on('#btn-rail-home-watch', 'click', () => { this.leaveRoom(); this.go('home'); });
       this.on('#btn-rail-add-watch', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
       this.on('#btn-voice-diag-viewer', 'click', () => this.showVoiceDiag(true));
+      this.wireAvatarAndHotkeys();
       this.on('#btn-turn-check', 'click', () => this.checkTurn());
       this.on('#btn-turn-open', 'click', () =>
         window.sl.openExternal('https://dash.cloudflare.com/?to=/:account/realtime/turn-keys'),
@@ -1992,6 +2147,7 @@
           closeToTray: $('#set-tray').checked,
           forceRelay: $('#set-relay').checked,
           autoMic: !!($('#set-automic') || {}).checked,
+          uiScale: Number(($('#set-zoom') || {}).value) || 1,
           stunUrl: $('#set-stun').value.trim(),
           signaling: { server: $('#set-signal-server').value.trim() || SL.Signal.defaultServer },
           turn: {
@@ -2151,6 +2307,122 @@
       SL.toast('Вставь Cloudflare TURN Key ID и API Token, затем нажми «Проверить TURN»', 'info', 7000);
     },
 
+    /** Аватар, масштаб, папка записей, горячие клавиши. */
+    wireAvatarAndHotkeys() {
+      const file = $('#set-avatar-file');
+      this.on('#btn-avatar-pick', 'click', () => file && file.click());
+      this.on('#set-avatar-file', 'change', async () => {
+        const f = file && file.files && file.files[0];
+        if (!f) return;
+        const dataUrl = await new Promise((resolve) => {
+          const img = new Image();
+          const url = URL.createObjectURL(f);
+          img.onload = () => {
+            const size = 96;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            const side = Math.min(img.width, img.height);
+            ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+            URL.revokeObjectURL(url);
+            resolve(canvas.toDataURL('image/jpeg', 0.82));
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            resolve('');
+          };
+          img.src = url;
+        });
+        if (!dataUrl) return;
+        const profile = { ...(SL.settings.profile || {}), avatar: dataUrl };
+        await SL.saveSettings({ profile });
+        this.renderAvatar();
+        SL.toast('Аватар сохранён', 'ok', 2500);
+      });
+      this.on('#btn-avatar-clear', 'click', async () => {
+        const profile = { ...(SL.settings.profile || {}), avatar: '' };
+        await SL.saveSettings({ profile });
+        this.renderAvatar();
+      });
+
+      this.on('#set-zoom', 'change', async (e) => {
+        const scale = Number(e.target.value) || 1;
+        await SL.saveSettings({ uiScale: scale });
+        if (window.sl && window.sl.setZoom) window.sl.setZoom(scale);
+      });
+
+      this.on('#btn-record-dir', 'click', async () => {
+        const res = await window.sl.pickFolder();
+        if (!res || !res.ok) return;
+        await SL.saveSettings({ recordDir: res.dir });
+        const label = $('#record-dir-label');
+        if (label) label.textContent = res.dir;
+        SL.toast('Записи будут сохраняться в выбранную папку', 'ok', 3000);
+      });
+
+      // Горячие клавиши: перехватываем нажатие в поле
+      const capture = (input, key) => {
+        if (!input) return;
+        input.addEventListener('keydown', async (e) => {
+          e.preventDefault();
+          if (e.code === 'Escape') return;
+          if (['ControlLeft', 'ShiftLeft', 'AltLeft', 'MetaLeft'].includes(e.code)) return;
+          const combo = {
+            code: e.code,
+            ctrl: e.ctrlKey || e.metaKey,
+            shift: e.shiftKey,
+            alt: e.altKey,
+          };
+          const hotkeys = { ...(SL.settings.hotkeys || {}), [key]: combo };
+          await SL.saveSettings({ hotkeys });
+          input.value = this.hotkeyLabel(combo);
+        });
+      };
+      capture($('#set-hk-mic'), 'mic');
+      capture($('#set-hk-sound'), 'sound');
+      capture($('#set-hk-ptt'), 'ptt');
+      this.on('#btn-hk-reset', 'click', async () => {
+        await SL.saveSettings({ hotkeys: {} });
+        this.fillHotkeys();
+        SL.toast('Горячие клавиши сброшены', 'info', 2500);
+      });
+    },
+
+    hotkeyLabel(hk) {
+      if (!hk || !hk.code) return '';
+      const parts = [];
+      if (hk.ctrl) parts.push('Ctrl');
+      if (hk.shift) parts.push('Shift');
+      if (hk.alt) parts.push('Alt');
+      const codeMap = { KeyV: 'V', KeyM: 'M', KeyD: 'D', Space: 'Пробел', Numpad0: 'Num0' };
+      parts.push(codeMap[hk.code] || hk.code.replace(/^Key|^Digit/, ''));
+      return parts.join('+');
+    },
+
+    fillHotkeys() {
+      const hk = SL.settings.hotkeys || {};
+      if ($('#set-hk-mic')) $('#set-hk-mic').value = this.hotkeyLabel(hk.mic) || 'Ctrl+Shift+M';
+      if ($('#set-hk-sound')) $('#set-hk-sound').value = this.hotkeyLabel(hk.sound) || 'Ctrl+Shift+D';
+      if ($('#set-hk-ptt')) $('#set-hk-ptt').value = this.hotkeyLabel(hk.ptt) || 'V';
+    },
+
+    renderAvatar() {
+      const profile = SL.settings.profile || {};
+      const box = $('#set-avatar-preview');
+      if (box) {
+        box.textContent = profile.avatar ? '' : SL.initials(profile.name || 'Я');
+        box.style.backgroundImage = profile.avatar ? 'url(' + profile.avatar + ')' : '';
+      }
+      for (const id of ['#host-avatar', '#watch-avatar']) {
+        const el = $(id);
+        if (!el) continue;
+        el.style.backgroundImage = profile.avatar ? 'url(' + profile.avatar + ')' : '';
+        if (profile.avatar) el.textContent = '';
+        else el.textContent = SL.initials(profile.name || 'Я');
+      }
+    },
+
     openSettings() {
       const modal = $('#modal-settings');
       $('#set-nick').value = SL.settings.nickname || '';
@@ -2173,6 +2445,12 @@
 
       this.fillDeviceLists();
       this.applyAudioDevices();
+      if ($('#set-zoom')) $('#set-zoom').value = String(Number(SL.settings.uiScale) || 1);
+      if ($('#record-dir-label')) {
+        $('#record-dir-label').textContent = SL.settings.recordDir || 'по умолчанию (Видео)';
+      }
+      this.fillHotkeys();
+      this.renderAvatar();
       const gain = $('#set-mic-gain');
       if (gain) {
         gain.value = String(Math.round((Number(SL.settings.micGain) || 1) * 100));
@@ -2358,7 +2636,7 @@
 
     /** Проверка: чат не стирается при выходе и возврате в комнату (без реального выхода). */
     async chatPersistTest() {
-      const code = SL.App.currentCode();
+      const code = SL.App.chatKey();
       const before = chatLog.length;
       SL.App.pushChat({ nick: 'Тест', text: 'проверка сохранения', at: Date.now() });
       const saved = (chatStores[code] || []).map((m) => m.text).filter(Boolean);
@@ -2670,6 +2948,44 @@
         manual = { error: String((err && err.message) || err) };
       }
       return { before, afterAvailable, afterNone, manual };
+    },
+
+    /** Проверка рисования: включение, штрих, приём у зрителя, очистка. */
+    /** Проверка каналов: создание, переключение, отдельная история. */
+    async channelsTest() {
+      const before = SL.App.getChannels().length;
+      await SL.App.createChannel('тест-' + Math.random().toString(36).slice(2, 5));
+      const after = SL.App.getChannels().length;
+      const current = SL.App.channel;
+      const prev = SL.App.getChannels()[0].id;
+      SL.App.setChannel(prev);
+      const switched = SL.App.channel === prev;
+      const key = SL.App.chatKey(prev);
+      SL.App.setChannel(current);
+      return { before, after, created: after > before, switched, key };
+    },
+
+    async annTest() {
+      if (!SL.Ann) return { error: 'нет модуля рисования' };
+      SL.Ann.init({ host: true, send: (m) => { this._annSent = (this._annSent || []).concat([m]); } });
+      const on = SL.Ann.setActive(true);
+      const canvas = document.querySelector('#share-room canvas.ann');
+      if (!canvas) return { error: 'нет canvas' };
+      const r = canvas.getBoundingClientRect();
+      const fire = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
+      fire('pointerdown', 10, 10);
+      fire('pointermove', 60, 40);
+      fire('pointermove', 120, 80);
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+      const sent = (this._annSent || []).filter((m) => m.op === 'stroke').length;
+      // у зрителя: приём
+      const before = SL.Ann.count;
+      SL.Ann.receive({ t: 'ann', op: 'stroke', tool: 'pen', color: '#fff', width: 3, pts: [[0.1, 0.1], [0.5, 0.5]] });
+      const after = SL.Ann.count;
+      SL.Ann.clear();
+      const cleared = SL.Ann.count;
+      SL.Ann.setActive(false);
+      return { active: on, sent, received: after > before, cleared, tool: SL.Ann.tool };
     },
 
     async layoutProbe() {

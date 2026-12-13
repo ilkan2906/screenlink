@@ -27,6 +27,7 @@
   let roster = [];
   let hostId = null;
   let shareEpoch = -1;
+  let channels = [{ id: 'general', name: 'чат' }];
   let roomName = '';
   let roomPassword = '';
   let lastSentState = '';
@@ -205,6 +206,10 @@
         return;
       }
       if (!msg) return;
+      if (msg.t === 'ann') {
+        if (SL.Ann) SL.Ann.receive(msg);
+        return;
+      }
       if (msg.t === 'shot') {
         if (SL.App && SL.App.onShot) SL.App.onShot({ ...msg, nick: msg.nick || 'Хост' });
         return;
@@ -249,6 +254,7 @@
         stats.state = connectionState;
         if (pc.connectionState === 'failed') {
           SL.App.onViewerStatus('Не удалось установить прямое соединение (NAT/фаервол)');
+          if (SL.App && SL.App.onViewerLost) SL.App.onViewerLost();
         }
       if (pc.connectionState === 'connected') {
           SL.App.hideTurnWarning && SL.App.hideTurnWarning();
@@ -387,6 +393,19 @@
       return;
     }
 
+    if (msg.t === 'avatars') {
+      if (Array.isArray(msg.list)) {
+        for (const it of msg.list) if (it && it.vid && it.a) SL.avatars[it.vid] = it.a;
+      }
+      if (SL.App && SL.App.onParticipants) SL.App.onParticipants(roster, { sharing: shareActive });
+      return;
+    }
+
+    if (msg.t === 'rec') {
+      if (SL.App && SL.App.onRecordNotice) SL.App.onRecordNotice(!!msg.on, msg.by || '');
+      return;
+    }
+
     if (msg.t === 'chat') {
       if (SL.App && SL.App.onChat) SL.App.onChat(msg);
       return;
@@ -411,6 +430,7 @@
       hostId = msg.from || hostId;
       if (msg.room && msg.room.name) roomName = String(msg.room.name).slice(0, 40);
       roster = Array.isArray(msg.peers) ? msg.peers : [];
+      if (Array.isArray(msg.channels) && msg.channels.length) channels = msg.channels;
       if (SL.log) SL.log('[viewer] roster', roster.length, 'sharing', !!msg.sharing, 'hostId', hostId);
       // Связь есть — бесконечные hello больше не нужны.
       stopHello();
@@ -512,6 +532,16 @@
     get hasMic() {
       return !!(SL.Voice && SL.Voice.micOn);
     },
+    get channels() {
+      return channels.slice();
+    },
+
+    async addChannel(id, name) {
+      if (!signal || !id || !name) return channels;
+      await signal.send({ t: 'chan-add', id, name }).catch(() => {});
+      return channels;
+    },
+
     get signalState() {
       if (!signal) return { online: 0, total: 0, servers: [] };
       const servers = signal.serverStates ? signal.serverStates() : [];
@@ -591,11 +621,17 @@
       sendInputEvents(events);
     },
 
-    async sendChat(text) {
+    async sendChat(text, channel) {
       if (!signal) return false;
       const clean = String(text || '').slice(0, 400).trim();
       if (!clean) return false;
-      await signal.send({ t: 'chat', text: clean, at: Date.now(), nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость' });
+      await signal.send({
+        t: 'chat',
+        ch: channel || 'general',
+        text: clean,
+        at: Date.now(),
+        nick: (SL.displayName ? SL.displayName() : SL.settings.nickname) || 'Гость',
+      });
       return true;
     },
 
@@ -724,6 +760,7 @@
         signal = await SL.Signal.open({
           code,
           role: 'viewer',
+          password: roomPassword || '',
           onMessage: onSignal,
           onStatus: (state) => {
             if (state === 'error' && SL.App && SL.App.onSignalError) SL.App.onSignalError();
@@ -746,6 +783,9 @@
       });
 
       startHello(nick);
+      // свой аватар — отдельным сообщением (шифруется)
+      const myAvatar = (SL.settings.profile && SL.settings.profile.avatar) || '';
+      if (myAvatar) signal.send({ t: 'avatar', a: myAvatar }).catch(() => {});
 
       return { code, selfId };
     },

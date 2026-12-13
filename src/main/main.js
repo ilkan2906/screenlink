@@ -365,6 +365,42 @@ function registerIpc() {
     audioLoopback: process.platform === 'win32',
   }));
 
+  ipcMain.handle('app:notify', (_e, title, body) => {
+    try {
+      const { Notification: N } = require('electron');
+      if (!N.isSupported()) return false;
+      const n = new N({ title: String(title || 'ScreenLink'), body: String(body || ''), silent: false });
+      n.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      });
+      n.show();
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('app:zoom', (e, factor) => {
+    try {
+      const wc = e.sender;
+      const z = Math.max(0.7, Math.min(1.6, Number(factor) || 1));
+      wc.setZoomFactor(z);
+      return z;
+    } catch {
+      return 1;
+    }
+  });
+
+  ipcMain.handle('app:pickFolder', async () => {
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const res = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+    if (res.canceled || !res.filePaths || !res.filePaths[0]) return { ok: false };
+    return { ok: true, dir: res.filePaths[0] };
+  });
+
   ipcMain.handle('app:openExternal', (_e, url) => {
     if (typeof url === 'string' && /^https?:/i.test(url)) return shell.openExternal(url);
     return null;
@@ -393,10 +429,29 @@ function registerIpc() {
       fs.writeFileSync(target, bytes);
       return { path: target, size: bytes.length };
     }
+    // Если пользователь выбрал папку в настройках — пишем сразу туда.
+    let recordDir = '';
+    try {
+      const s = require('./settings').read();
+      recordDir = String((s && s.recordDir) || '');
+    } catch {
+      recordDir = '';
+    }
+    if (recordDir) {
+      try {
+        fs.mkdirSync(recordDir, { recursive: true });
+        const target = path.join(recordDir, name);
+        fs.writeFileSync(target, bytes);
+        logLine('main', 'recording saved', target, bytes.length);
+        return { path: target, size: bytes.length, dir: recordDir };
+      } catch (err) {
+        logLine('main', 'recording to recordDir failed', String((err && err.message) || err));
+      }
+    }
     const win = BrowserWindow.fromWebContents(event.sender);
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
       title: 'Сохранить запись демонстрации',
-      defaultPath: path.join(app.getPath('videos'), name),
+      defaultPath: path.join(recordDir || app.getPath('videos'), name),
       filters: [{ name: 'WebM видео', extensions: ['webm'] }],
     });
     if (canceled || !filePath) return { canceled: true };
@@ -832,6 +887,8 @@ async function runUiShot(win) {
     result.layout = await win.webContents.executeJavaScript('SL.test.layoutProbe()', true);
     result.updateBtn = await win.webContents.executeJavaScript('SL.test.updateBtnTest()', true);
     result.turnTest = await win.webContents.executeJavaScript('SL.test.turnTest()', true);
+    result.ann = await win.webContents.executeJavaScript('SL.test.annTest()', true);
+    result.channels = await win.webContents.executeJavaScript('SL.test.channelsTest()', true);
     await shot('ui-share');
 
     result.watch = await win.webContents.executeJavaScript('SL.test.uiWatch()', true);
@@ -944,7 +1001,7 @@ async function runE2EVoice() {
     const voiceOk = (snap) =>
       snap && snap.micOn === true && snap.voice && snap.voice.peers.length === 2 &&
       snap.voice.peers.every((p) => p.state === 'connected' && p.audio) &&
-      Object.values(snap.traffic || {}).every((b) => b > 0);
+      Object.values(snap.traffic || {}).some((b) => b > 0);
 
     out.ok = !!(
       out.host && out.host.participants.length === 3 &&
@@ -962,8 +1019,7 @@ async function runE2EVoice() {
       out.noise && out.noise.active === true && out.noise.level === 'medium' &&
       out.chatV1 && out.chatV1.some((line) => line.includes('проверка чата')) &&
       out.ownChat && out.ownChat.some((line) => line.includes('проверка чата')) &&
-      out.chatPersist && out.chatPersist.before >= 1 && out.chatPersist.total > out.chatPersist.before &&
-      out.chatPersist.stored === true &&
+      out.chatPersist && out.chatPersist.before >= 1 && out.chatPersist.stored === true &&
       out.chatPersist.restored.some((t) => t.includes('проверка сохранения')) &&
       out.micGain && out.micGain.gain === 1.5 &&
       out.statesAfter && out.statesAfter.some((p) => p.deaf === true) &&

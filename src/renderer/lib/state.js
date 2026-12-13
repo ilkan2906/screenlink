@@ -27,6 +27,9 @@
   micDeviceId: '',
   micGain: 1,
     autoMic: true,
+    uiScale: 1,
+    recordDir: '',
+    hotkeys: {},
   outputDeviceIds: [],
     pttEnabled: true,
     sounds: false,
@@ -199,6 +202,9 @@
     return SL.settings.profile;
   };
 
+  /** Аватары участников: vid -> dataURL. */
+  SL.avatars = {};
+
   SL.displayName = () => (SL.settings.profile && SL.settings.profile.name) || SL.settings.nickname || 'Гость';
 
   SL.initials = (name) => {
@@ -225,6 +231,48 @@
     if (a === 100 && b >= 64 && b <= 127) return 'Tailscale';
     if (a === 10 && (b === 147 || b === 242)) return 'ZeroTier';
     return '';
+  };
+
+  /* ── шифрование сигнализации ── */
+
+  const sigKeys = new Map();
+  const sigCacheKey = (code, password) => String(code || '') + '|' + String(password || '');
+
+  /** Ключ AES-GCM из кода комнаты (+пароль). Кэшируется по паре code|password. */
+  SL.signalKey = async (code, password) => {
+    const id = sigCacheKey(code, password);
+    if (sigKeys.has(id)) return sigKeys.get(id);
+    const enc = new TextEncoder();
+    const base = await crypto.subtle.importKey('raw', enc.encode(String(code || '') + '|' + String(password || '')), 'PBKDF2', false, [
+      'deriveKey',
+    ]);
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: enc.encode('screenlink/sig/v1'), iterations: 120000, hash: 'SHA-256' },
+      base,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+    sigKeys.set(id, key);
+    return key;
+  };
+
+  /** Запечатать строку: e1:<base64 iv>.<base64 cipher> */
+  SL.sealText = async (text, key) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = new TextEncoder().encode(text);
+    const buf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+    return 'e1:' + SL.b64encode(iv) + '.' + SL.b64encode(new Uint8Array(buf));
+  };
+
+  SL.unsealText = async (text, key) => {
+    const body = String(text || '').slice(3);
+    const dot = body.indexOf('.');
+    if (dot < 0) throw new Error('битый формат');
+    const iv = SL.b64decode(body.slice(0, dot));
+    const data = SL.b64decode(body.slice(dot + 1));
+    const buf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
+    return new TextDecoder().decode(buf);
   };
 
   /* ── WebRTC: конфигурация и ожидание ICE ── */

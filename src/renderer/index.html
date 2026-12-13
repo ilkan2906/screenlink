@@ -38,6 +38,12 @@
         <path d="M4 3.5 20.5 20" />
       </symbol>
 
+      <symbol id="i-pen" viewBox="0 0 24 24">
+        <path d="M4 20h4l10-10a2.8 2.8 0 0 0-4-4L4 16v4Z" />
+        <path d="M13.5 6.5 17.5 10.5" />
+      </symbol>
+      <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2" /></symbol>
+
       <symbol id="i-zoom-in" viewBox="0 0 24 24">
         <circle cx="10.5" cy="10.5" r="6.5" />
         <path d="M15.4 15.4 21 21M10.5 7.6v5.8M7.6 10.5h5.8" />
@@ -243,10 +249,12 @@
             </div>
 
             <div class="room-side-scroll dc-channels-scroll">
-              <div class="room-section-label">Текстовые каналы</div>
-              <button class="chan is-active" id="chan-chat">
-                <span class="chan-ico">#</span><span class="chan-name">чат</span>
-              </button>
+              <div class="room-section-label">Текстовые каналы <button class="link-btn chan-add" id="chan-add" title="Новый канал">+</button></div>
+              <div class="chan-list" id="chan-list"></div>
+              <div class="chan-new" id="chan-new" hidden>
+                <input class="input" id="chan-new-name" maxlength="24" placeholder="название канала" />
+                <button class="btn btn--tiny btn--discord" id="chan-new-ok">Создать</button>
+              </div>
               <div class="room-section-label">Голосовые каналы</div>
               <button class="chan" id="chan-voice">
                 <svg class="ic chan-ico"><use href="#i-volume" /></svg>
@@ -339,6 +347,10 @@
                 <svg class="ic"><use href="#i-mic" /></svg>
                 <span>Микрофон</span>
               </button>
+              <button class="ctl-btn" id="ctl-draw" title="Рисовать поверх демонстрации">
+                <svg class="ic"><use href="#i-pen" /></svg>
+                <span>Рисовать</span>
+              </button>
               <button class="ctl-btn" id="ctl-sound" title="Выключить звук">
                 <svg class="ic"><use href="#i-mute" /></svg>
                 <span>Звук</span>
@@ -347,6 +359,14 @@
                 <svg class="ic"><use href="#i-x" /></svg>
                 <span>Выйти</span>
               </button>
+            </div>
+
+            <div class="ann-bar" id="ann-bar" hidden>
+              <button class="icon-btn" id="ann-pen" title="Карандаш"><svg class="ic"><use href="#i-pen" /></svg></button>
+              <button class="icon-btn" id="ann-arrow" title="Стрелка"><svg class="ic"><use href="#i-arrow" /></svg></button>
+              <button class="icon-btn" id="ann-rect" title="Прямоугольник"><svg class="ic"><use href="#i-rect" /></svg></button>
+              <input type="color" id="ann-color" value="#ff4d5e" title="Цвет" />
+              <button class="link-btn" id="ann-clear">очистить</button>
             </div>
 
             <div class="reactions-bar" id="reactions-share">
@@ -370,6 +390,7 @@
             </ul>
             <div class="sig-status" id="sig-status" hidden></div>
             <button class="link-btn" id="btn-share-diag">Диагностика демонстрации</button>
+            <button class="link-btn" id="btn-net-wizard">Мастер сети</button>
             <pre class="voice-diag" id="voice-diag" hidden></pre>
             <pre class="voice-diag" id="share-diag" hidden></pre>
 
@@ -447,10 +468,12 @@
             </div>
 
             <div class="room-side-scroll dc-channels-scroll">
-              <div class="room-section-label">Текстовые каналы</div>
-              <button class="chan is-active" id="chan-chat-watch">
-                <span class="chan-ico">#</span><span class="chan-name">чат</span>
-              </button>
+              <div class="room-section-label">Текстовые каналы <button class="link-btn chan-add" id="chan-add-watch" title="Новый канал">+</button></div>
+              <div class="chan-list" id="chan-list-watch"></div>
+              <div class="chan-new" id="chan-new-watch" hidden>
+                <input class="input" id="chan-new-name-watch" maxlength="24" placeholder="название канала" />
+                <button class="btn btn--tiny btn--discord" id="chan-new-ok-watch">Создать</button>
+              </div>
               <div class="room-section-label">Голосовые каналы</div>
               <button class="chan" id="chan-voice-watch">
                 <svg class="ic chan-ico"><use href="#i-volume" /></svg>
@@ -619,6 +642,7 @@
             <p class="panel-note" id="voice-hint">Хост ещё не включил демонстрацию — общаемся голосом</p>
             <div class="sig-status" id="sig-status-viewer" hidden></div>
             <button class="link-btn" id="btn-share-diag-viewer">Диагностика демонстрации</button>
+            <button class="link-btn" id="btn-net-wizard-viewer">Мастер сети</button>
             <pre class="voice-diag" id="voice-diag-viewer" hidden></pre>
             <pre class="voice-diag" id="share-diag-viewer" hidden></pre>
           </aside>
@@ -626,6 +650,29 @@
       </section>
     </main>
 
+
+    <!-- мастер сети -->
+    <div class="modal" id="modal-net" hidden>
+      <div class="modal-card" role="dialog" aria-label="Мастер сети">
+        <div class="modal-head">
+          <h3>Мастер сети</h3>
+          <button class="icon-btn" data-close title="Закрыть">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+        <div class="invite-body">
+          <pre class="voice-diag" id="net-log" style="max-height:340px">Проверка ещё не запускалась</pre>
+          <div class="row-actions">
+            <button class="btn btn--discord" id="btn-net-run">Проверить сеть</button>
+            <button class="btn btn--ghost" id="btn-net-copy">Скопировать отчёт</button>
+          </div>
+          <p class="panel-note">
+            Шаг 1 — серверы сигнализации. Шаг 2 — локальные адреса (Radmin/Tailscale видны как 26.x/100.x).
+            Шаг 3 — TURN. Если все три зелёные, а видео нет — включи TURN в настройках.
+          </p>
+        </div>
+      </div>
+    </div>
 
     <!-- выбор источника -->
     <div class="modal" id="modal-picker" hidden>
@@ -899,6 +946,46 @@
             <select class="input select" id="set-mic-device"></select>
           </label>
 
+          <div class="field field--wide">
+            <span class="field-label">Аватар</span>
+            <div class="avatar-row">
+              <span class="participant-avatar" id="set-avatar-preview">Я</span>
+              <button class="btn btn--ghost" id="btn-avatar-pick">Выбрать фото</button>
+              <button class="btn btn--ghost" id="btn-avatar-clear">Убрать</button>
+              <input type="file" id="set-avatar-file" accept="image/*" hidden />
+            </div>
+          </div>
+
+          <label class="field">
+            <span class="field-label">Масштаб интерфейса</span>
+            <select class="input select" id="set-zoom">
+              <option value="0.8">80 %</option>
+              <option value="0.9">90 %</option>
+              <option value="1" selected>100 %</option>
+              <option value="1.1">110 %</option>
+              <option value="1.25">125 %</option>
+              <option value="1.5">150 %</option>
+            </select>
+          </label>
+
+          <div class="field field--wide">
+            <span class="field-label">Папка для записей</span>
+            <div class="avatar-row">
+              <span class="panel-note" id="record-dir-label" style="user-select:text">по умолчанию (Видео)</span>
+              <button class="btn btn--ghost" id="btn-record-dir">Выбрать папку</button>
+            </div>
+          </div>
+
+          <div class="field field--wide">
+            <span class="field-label">Горячие клавиши</span>
+            <div class="hotkey-grid">
+              <label class="hotkey-item"><span>Микрофон</span><input class="input" id="set-hk-mic" readonly placeholder="нажми комбинацию" /></label>
+              <label class="hotkey-item"><span>Звук (не слышу)</span><input class="input" id="set-hk-sound" readonly placeholder="нажми комбинацию" /></label>
+              <label class="hotkey-item"><span>Push-to-talk</span><input class="input" id="set-hk-ptt" readonly placeholder="нажми комбинацию" /></label>
+            </div>
+            <button class="link-btn" id="btn-hk-reset">Сбросить на стандартные</button>
+          </div>
+
           <label class="field">
             <span class="field-label">Громкость своего микрофона: <b id="mic-gain-value">100%</b></span>
             <input type="range" class="range" id="set-mic-gain" min="0" max="200" step="5" value="100" style="width:100%" />
@@ -1035,6 +1122,7 @@
     <script src="lib/player.js"></script>
     <script src="lib/host.js"></script>
     <script src="lib/noise.js"></script>
+    <script src="lib/ann.js"></script>
     <script src="lib/voice.js"></script>
     <script src="lib/viewer.js"></script>
     <script src="lib/app.js"></script>

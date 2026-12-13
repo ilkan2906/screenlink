@@ -55,8 +55,12 @@
       const servers = serverList();
       const topic = await topicFor(opts.code);
       const selfId = opts.selfId || (opts.role === 'host' ? 'h' : 'v') + randomId(10);
+      const code = opts.code;
       const status = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
 
+      let sigKey = null; // AES-ключ содержимого (код + пароль комнаты)
+      // В открытом виде — только рукопожатие (чтобы понятно было «неверный пароль»).
+      const PLAIN_TYPES = new Set(['hello', 'auth', 'auth-reply', 'denied', 'ping', 'pong']);
       const state = {
         closed: false,
         chunks: new Map(),
@@ -124,6 +128,18 @@
         } catch (err) {
           if (SL.debug) SL.log('[sig] unpack fail', String((err && err.message) || err));
           return;
+        }
+        // Зашифрованный конверт: { k:'e1', t, to, from, id, ts, d }
+        if (msg && msg.k === 'e1') {
+          try {
+            const key = await ensureKey();
+            if (!key) throw new Error('нет ключа');
+            const inner = JSON.parse(await SL.unsealText(msg.d, key));
+            msg = { ...inner, t: msg.t, to: msg.to, from: msg.from, id: msg.id, ts: msg.ts };
+          } catch (err) {
+            if (SL.debug) SL.log('[sig] unseal fail', msg.t, String((err && err.message) || err));
+            return;
+          }
         }
         dispatch(msg);
       }
@@ -289,6 +305,16 @@
       }
 
       /** Публикуем на все серверы; достаточно одного успеха. */
+      async function ensureKey() {
+        if (sigKey || !SL.signalKey) return sigKey;
+        try {
+          sigKey = await SL.signalKey(code, opts.password || '');
+        } catch {
+          sigKey = null;
+        }
+        return sigKey;
+      }
+
       async function postEverywhere(text) {
         const results = await Promise.allSettled(servers.map((s) => postTo(s, text)));
         const ok = results.some((r) => r.status === 'fulfilled');
@@ -302,7 +328,16 @@
 
       async function send(obj) {
         if (state.closed) throw new Error('сигнализация закрыта');
-        const payload = { ...obj, from: selfId, id: randomId(10), ts: Date.now() };
+        let payload = { ...obj, from: selfId, id: randomId(10), ts: Date.now() };
+        // Содержимое (SDP, чат, ICE) не отдаём серверу в открытом виде.
+        if (!PLAIN_TYPES.has(obj.t)) {
+          const key = await ensureKey();
+          if (key) {
+            const { t, to, from, id, ts, ...body } = payload;
+            const sealed = await SL.sealText(JSON.stringify(body), key);
+            payload = { k: 'e1', t, to, from, id, ts, d: sealed };
+          }
+        }
         const packed = await SL.packMessage(payload);
         if (SL.log) SL.log('[sig] send', obj.t, '->', obj.to || '*', 'len', packed.length);
 
