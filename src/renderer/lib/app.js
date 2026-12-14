@@ -528,6 +528,20 @@
       this.renderChannels();
     },
 
+    /** Предупреждение про эхо: голос и захват на одном устройстве. */
+    checkEchoRisk() {
+      if (this.echoHintShown) return;
+      const sinks = SL.settings.outputDeviceIds || [];
+      const sharingWithSound = !!(SL.Host.code || SL.Host.sharing) && (SL.Host.sources || []).some((s) => s.role === 'system');
+      if (sinks.length || !sharingWithSound) return;
+      this.echoHintShown = true;
+      SL.toast(
+        'Голос играет на устройстве по умолчанию, а оно же захватывается — собеседник услышит сам себя. Выбери для голоса наушники в настройках',
+        'warn',
+        9000,
+      );
+    },
+
     /** Включить микрофон при входе в комнату (если так настроено). */
     async autoEnableMic() {
       if (SL.settings.autoMic === false) return;
@@ -3553,6 +3567,27 @@
       const grabMs = Math.round(performance.now() - t0);
       const vt = media.getVideoTracks()[0];
       const at = media.getAudioTracks()[0];
+      // Проверяем, применяется ли подавление эха к системному звуку.
+      let ecProbe = null;
+      try {
+        const m2 = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 10, max: 10 } },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        const t2 = m2.getAudioTracks()[0];
+        const s2 = t2 ? t2.getSettings() : {};
+        const c2 = t2 && t2.getCapabilities ? t2.getCapabilities() : {};
+        ecProbe = {
+          echoCancellation: s2.echoCancellation,
+          noiseSuppression: s2.noiseSuppression,
+          autoGainControl: s2.autoGainControl,
+          capEC: c2.echoCancellation,
+          capRestrict: c2.restrictOwnAudio,
+        };
+        for (const tr of m2.getTracks()) tr.stop();
+      } catch (err) {
+        ecProbe = { error: String((err && err.message) || err) };
+      }
       const frame = await grabFrame(media);
       const sdp = await rtcProbe(media);
       for (const t of media.getTracks()) t.stop();
@@ -3565,6 +3600,7 @@
         frame,
         sdp,
         captures,
+        ecProbe,
         captureOk: captures.length > 0 && captures.every((c) => !c.error && c.aspectMatch),
         grabMs,
       };
