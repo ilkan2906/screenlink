@@ -130,7 +130,10 @@
         stats.t = now;
       }
       if (inbound) {
-        if (inbound.framesPerSecond) stats.fps = Math.round(inbound.framesPerSecond);
+        if (inbound.framesPerSecond) {
+          stats.fps = Math.round(inbound.framesPerSecond);
+          updateFpsChip(stats.fps);
+        }
         if (inbound.frameWidth) stats.width = inbound.frameWidth;
         if (inbound.frameHeight) stats.height = inbound.frameHeight;
         if (inbound.jitter != null) stats.jitter = Math.round(inbound.jitter * 1000);
@@ -141,6 +144,13 @@
       /* ignore */
     }
     if (SL.App && SL.App.renderViewerStats) SL.App.renderViewerStats();
+  }
+
+  function updateFpsChip(fps) {
+    const chip = document.getElementById('fps-chip');
+    if (!chip) return;
+    const n = Math.round(Number(fps) || 0);
+    chip.textContent = n > 0 ? n + ' fps' : '— fps';
   }
 
   function startStats() {

@@ -319,6 +319,7 @@
               <div class="stage-top">
                 <span class="badge badge--live"><span class="dot"></span><span id="stage-status">Демонстрация идёт</span></span>
                 <span class="badge" id="rec-badge" hidden><span class="rec-dot"></span><span id="rec-timer">0:00</span></span>
+                <span class="badge" id="host-fps-chip" title="Частота кадров">— fps</span>
               </div>
               <div class="stage-bottom">
                 <span class="badge" id="host-source-name">—</span>
@@ -546,6 +547,7 @@
                 <div class="player-overlay" id="player-overlay">
                   <div class="ov-top">
                     <span class="badge badge--live"><span class="dot"></span><span id="ov-host-name">Хост</span></span>
+                    <span class="badge" id="fps-chip" title="Частота кадров">— fps</span>
                     <div class="ov-actions">
                       <button class="btn btn--tiny" id="btn-grid" title="Показать все источники">
                         <svg class="ic"><use href="#i-grid" /></svg>
@@ -720,7 +722,6 @@
           <div class="seg" id="picker-tabs">
             <button class="seg-btn is-active" data-kind="screen">Экраны</button>
             <button class="seg-btn" data-kind="window">Окна</button>
-            <button class="seg-btn" data-kind="camera">Камера</button>
           </div>
           <button class="icon-btn" id="btn-refresh" title="Обновить список">
             <svg class="ic"><use href="#i-refresh" /></svg>

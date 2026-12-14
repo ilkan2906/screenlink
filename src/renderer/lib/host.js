@@ -722,6 +722,7 @@
         v.stat.t = now;
       }
       v.stat.fps = fps;
+      updateHostFps(fps);
       v.stat.width = width || v.stat.width;
       v.stat.height = height || v.stat.height;
       v.stat.limit = limit;
@@ -749,6 +750,13 @@
   function stopRosterHeartbeat() {
     if (rosterHeartbeat) clearInterval(rosterHeartbeat);
     rosterHeartbeat = null;
+  }
+
+  function updateHostFps(fps) {
+    const chip = document.getElementById('host-fps-chip');
+    if (!chip) return;
+    const n = Math.round(Number(fps) || 0);
+    chip.textContent = n > 0 ? n + ' fps' : '— fps';
   }
 
   function startStats() {
@@ -943,7 +951,8 @@
   /** Полный набор заново: экраны (1..N), камера, микрофон, звук системы. */
   async function buildSources(opts) {
     const list = [];
-    const screens = Array.isArray(opts.screens) ? opts.screens.slice(0, 4) : [];
+    // Только один экран: мультиэкран и камера отключены (ломали соединение).
+    const screens = Array.isArray(opts.screens) ? opts.screens.slice(0, 1) : [];
     const withSystem = !!opts.systemAudio && SL.info.audioLoopback !== false;
     // Звук отдельного приложения (Windows 11+): берём дорожку из нативного хелпера.
     const appPid = Number(opts.audioAppPid) || 0;
@@ -975,11 +984,8 @@
       systemAdded = true;
     }
 
-    if (opts.camera) {
-      const media = await captureCamera(opts.camera.deviceId || null);
-      const track = media.getVideoTracks()[0];
-      list.push({ role: 'camera', label: track.label || 'Камера', track });
-    }
+    // Камера отключена: добавление второго видеотрека рвало соединение.
+    // Микрофон в демонстрацию тоже не попадает — голос идёт через голосовую комнату.
 
     if (!list.length) throw new Error('не выбран ни один источник');
     return list;

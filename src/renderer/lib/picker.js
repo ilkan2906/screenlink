@@ -109,9 +109,10 @@
     btn.addEventListener('click', () => {
       if (st.kind === 'screen') {
         // Мультивыбор экранов: до двух одновременно.
-        if (st.selectedIds.has(src.id)) st.selectedIds.delete(src.id);
+        // Только один экран.
+      if (st.selectedIds.has(src.id)) st.selectedIds.delete(src.id);
         else {
-          if (st.selectedIds.size >= 2) st.selectedIds.clear();
+          st.selectedIds.clear();
           st.selectedIds.add(src.id);
         }
       } else {

@@ -3404,7 +3404,11 @@
     },
 
     async uiCamera() {
-      const tab = SL.$$('#picker-tabs .seg-btn').find((b) => b.dataset.kind === 'camera');
+      const tab = Array.from(document.querySelectorAll('#picker-tabs .seg-btn')).find(
+        (b) => b.dataset.kind === 'camera',
+      );
+      // Камера убрана из демонстрации: вкладки больше нет.
+      if (!tab) return { removed: true };
       tab.click();
       await new Promise((r) => setTimeout(r, 2500));
       const video = $('#cam-preview-video');
