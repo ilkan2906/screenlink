@@ -1,9 +1,11 @@
 'use strict';
 /**
- * Звук отдельного приложения (Windows 11+).
- * main-процесс запускает native/bin/wasapi-helper.exe, тот отдаёт PCM float32
- * 48кГц стерео в stdout. Здесь PCM превращается в MediaStreamTrack через
- * AudioWorklet с кольцевым буфером.
+ * Звук отдельного приложения и режим «без эха» (как в Discord).
+ * main-процесс запускает native/bin/wasapi-helper.exe:
+ *   --pid N     → звук только этого процесса
+ *   --exclude N → весь системный звук, кроме процесса N (сам ScreenLink)
+ * Хелпер отдаёт PCM float32 48кГц стерео в stdout, здесь он превращается в
+ * MediaStreamTrack через AudioWorklet с кольцевым буфером.
  */
 (() => {
   const SL = (window.SL = window.SL || {});
@@ -16,6 +18,7 @@
   let running = false;
   let pid = 0;
   let lastError = '';
+  let mode = ''; // 'app' | 'exclude'
 
   const WORKLET = `
     class PcmFeeder extends AudioWorkletProcessor {
@@ -68,10 +71,59 @@
     return ctx;
   }
 
+  /** Подписка на PCM-чанки из main-процесса. */
+  function attach() {
+    if (unsubscribe) return;
+    if (!window.sl || !window.sl.onProcAudio) return;
+    unsubscribe = window.sl.onProcAudio((msg) => {
+      if (msg.type === 'end') {
+        running = false;
+        if (msg.error) lastError = msg.error;
+        if (SL.log) SL.log('[proc-audio] end', msg.code, msg.error || '');
+        return;
+      }
+      if (!node || !msg.buf) return;
+      const bytes = msg.buf;
+      const view = new DataView(
+        bytes.buffer ? bytes.buffer : bytes,
+        bytes.byteOffset || 0,
+        bytes.byteLength || bytes.length,
+      );
+      const count = Math.floor((bytes.byteLength || bytes.length) / 4);
+      const floats = new Float32Array(count);
+      for (let i = 0; i < count; i++) floats[i] = view.getFloat32(i * 4, true);
+      try {
+        node.port.postMessage(floats);
+      } catch {
+        /* ignore */
+      }
+    });
+  }
+
+  async function begin(arg, kind) {
+    if (!window.sl || !window.sl.procAudioStart) throw new Error('нет доступа к хелперу');
+    await ensureWorklet();
+    if (ctx.state === 'suspended') await ctx.resume();
+    const res = await window.sl.procAudioStart(arg);
+    if (!res || !res.ok) throw new Error((res && res.error) || 'не удалось запустить захват');
+    running = true;
+    mode = kind;
+    attach();
+    return track;
+  }
+
   SL.ProcAudio = {
     async info() {
-      if (!window.sl || !window.sl.procAudioInfo) return { available: false, supported: false };
-      return window.sl.procAudioInfo();
+      if (!window.sl || !window.sl.procAudioInfo) return { available: false, supported: false, excludeSupported: false };
+      const info = await window.sl.procAudioInfo();
+      if (info && info.available && window.sl.procAudioProbeExclude) {
+        try {
+          info.excludeSupported = await window.sl.procAudioProbeExclude();
+        } catch {
+          info.excludeSupported = false;
+        }
+      }
+      return info;
     },
 
     async list() {
@@ -79,42 +131,22 @@
       return window.sl.procAudioList();
     },
 
-    /** Начать захват звука процесса; возвращает аудиодорожку. */
+    /** Звук одного приложения. */
     async start(targetPid) {
-      if (!window.sl || !window.sl.procAudioStart) throw new Error('нет доступа к хелперу');
-      await ensureWorklet();
-      if (ctx.state === 'suspended') await ctx.resume();
-      const res = await window.sl.procAudioStart(targetPid);
-      if (!res || !res.ok) throw new Error((res && res.error) || 'не удалось запустить захват');
       pid = Number(targetPid) || 0;
-      running = true;
-      if (!unsubscribe) {
-        unsubscribe = window.sl.onProcAudio((msg) => {
-          if (msg.type === 'end') {
-            running = false;
-            if (msg.error) lastError = msg.error;
-            if (SL.log) SL.log('[proc-audio] end', msg.code, msg.error || '');
-            return;
-          }
-          if (!node || !msg.buf) return;
-          const bytes = msg.buf;
-          const view = new DataView(bytes.buffer ? bytes.buffer : bytes, bytes.byteOffset || 0, bytes.byteLength || bytes.length);
-          const count = Math.floor((bytes.byteLength || bytes.length) / 4);
-          const floats = new Float32Array(count);
-          for (let i = 0; i < count; i++) floats[i] = view.getFloat32(i * 4, true);
-          try {
-            node.port.postMessage(floats);
-          } catch {
-            /* ignore */
-          }
-        });
-      }
-      return track;
+      return begin(targetPid, 'app');
+    },
+
+    /** «Как в Discord»: весь системный звук, кроме самого ScreenLink. */
+    async startExclude() {
+      pid = 0;
+      return begin({ exclude: true }, 'exclude');
     },
 
     async stop() {
       running = false;
       pid = 0;
+      mode = '';
       if (window.sl && window.sl.procAudioStop) await window.sl.procAudioStop().catch(() => {});
       return true;
     },
@@ -127,6 +159,9 @@
     },
     get pid() {
       return pid;
+    },
+    get mode() {
+      return mode;
     },
     get error() {
       return lastError;

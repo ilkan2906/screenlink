@@ -147,6 +147,64 @@
     return st.sources.filter((s) => st.selectedIds.has(s.id));
   }
 
+  /** Варианты звука: системный, «без эха» (Win11), устройство (VB-Cable), приложение. */
+  async function loadAudioModes() {
+    const modeSel = SL.$('#picker-audio-mode');
+    if (!modeSel) return;
+    const info = SL.ProcAudio ? await SL.ProcAudio.info() : null;
+    modeSel.innerHTML = '';
+    const add = (value, label) => {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = label;
+      modeSel.appendChild(o);
+    };
+    add('system', 'Звук: весь системный');
+    if (info && info.excludeSupported) add('exclude', 'Звук: системный без эха (как в Discord)');
+    add('device', 'Звук: с устройства (кабель/наушники)');
+    modeSel.hidden = false;
+    modeSel.onchange = () => {
+      const v = modeSel.value;
+      const appSel = SL.$('#picker-audio-app');
+      const devSel = SL.$('#picker-audio-device');
+      if (appSel) appSel.hidden = v !== 'app';
+      if (devSel) devSel.hidden = v !== 'device';
+      if (v === 'device') loadAudioDevices().catch(() => {});
+      updateFoot();
+    };
+    if (info && info.excludeSupported) modeSel.value = 'exclude';
+  }
+
+  /** Устройства ввода как источник звука демонстрации (VB-Cable и т.п.). */
+  async function loadAudioDevices() {
+    const sel = SL.$('#picker-audio-device');
+    if (!sel) return;
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      const inputs = list.filter((d) => d.kind === 'audioinput');
+      sel.innerHTML = '';
+      for (const d of inputs) {
+        const o = document.createElement('option');
+        o.value = d.deviceId;
+        o.textContent = d.label || 'Устройство ' + (sel.options.length + 1);
+        sel.appendChild(o);
+      }
+      sel.hidden = !inputs.length;
+    } catch {
+      sel.hidden = true;
+    }
+  }
+
+  function selectedAudioMode() {
+    const sel = SL.$('#picker-audio-mode');
+    return sel && !sel.hidden ? sel.value : 'system';
+  }
+
+  function selectedAudioDevice() {
+    const sel = SL.$('#picker-audio-device');
+    return sel && !sel.hidden ? sel.value : '';
+  }
+
   /** Заполнить список приложений со звуком (Windows 11+). */
   async function loadProcAudio() {
     const sel = SL.$('#picker-audio-app');
@@ -381,6 +439,7 @@
   }
 
   async function open(intent) {
+    loadAudioModes().catch(() => {});
     loadProcAudio().catch(() => {});
     grab();
     st.intent = intent || 'new';
@@ -428,6 +487,8 @@
       mic: st.micOn ? { deviceId: st.micDeviceId || null } : null,
       systemAudio: el.audio.checked && SL.info.audioLoopback !== false,
       audioAppPid: selectedAudioApp(),
+      audioMode: selectedAudioMode(),
+      audioDeviceId: selectedAudioDevice(),
       preset: el.preset.value,
     };
   }

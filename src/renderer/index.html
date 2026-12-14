@@ -737,7 +737,11 @@
             <input type="checkbox" id="picker-audio" checked />
             <span>Звук системы</span>
           </label>
-          <select id="picker-audio-app" class="input select" title="Звук: весь системный или отдельное приложение" hidden></select>
+          <select id="picker-audio-mode" class="input select" title="Какой звук передавать">
+            <option value="system">Звук: весь системный</option>
+          </select>
+          <select id="picker-audio-app" class="input select" title="Звук отдельного приложения" hidden></select>
+          <select id="picker-audio-device" class="input select" title="Звук с устройства (например, виртуального кабеля)" hidden></select>
           <select id="picker-preset" class="input select" title="Качество"></select>
         </div>
 

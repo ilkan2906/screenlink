@@ -41,7 +41,8 @@ contextBridge.exposeInMainWorld('sl', {
   clearLogs: () => ipcRenderer.invoke('logs:clear'),
   procAudioInfo: () => ipcRenderer.invoke('proc-audio:info'),
   procAudioList: () => ipcRenderer.invoke('proc-audio:list'),
-  procAudioStart: (pid) => ipcRenderer.invoke('proc-audio:start', pid),
+  procAudioProbeExclude: () => ipcRenderer.invoke('proc-audio:probe-exclude'),
+  procAudioStart: (arg) => ipcRenderer.invoke('proc-audio:start', arg),
   procAudioStop: () => ipcRenderer.invoke('proc-audio:stop'),
   onProcAudio: (cb) => {
     ipcRenderer.on('proc-audio:chunk', (_e, buf) => cb({ type: 'chunk', buf }));

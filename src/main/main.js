@@ -387,6 +387,50 @@ function registerIpc() {
     return '';
   }
 
+  /** Проверка: работает ли process loopback в режиме «всё, кроме нас». */
+  async function probeExclude() {
+    const exe = helperPath();
+    if (!exe) return false;
+    return await new Promise((resolve) => {
+      let err = '';
+      const child = spawn(exe, ['--exclude', String(process.pid)], { windowsHide: true });
+      const timer = setTimeout(() => {
+        // не упал за 700 мс — значит активация прошла, режим поддерживается
+        try {
+          child.kill();
+        } catch {
+          /* ignore */
+        }
+        resolve(!/activate failed/i.test(err));
+      }, 700);
+      child.stderr.on('data', (c) => {
+        err += c.toString('utf8');
+        if (/activate failed/i.test(err)) {
+          clearTimeout(timer);
+          try {
+            child.kill();
+          } catch {
+            /* ignore */
+          }
+          resolve(false);
+        }
+      });
+      child.on('error', () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+      child.stdout.on('data', () => {
+        clearTimeout(timer);
+        try {
+          child.kill();
+        } catch {
+          /* ignore */
+        }
+        resolve(true);
+      });
+    });
+  }
+
   ipcMain.handle('proc-audio:info', () => {
     const exe = helperPath();
     return {
@@ -395,8 +439,19 @@ function registerIpc() {
       // loopback на процесс появился в Windows 11 (build 20348+); на Windows 10
       // ActivateAudioInterfaceAsync возвращает E_OUTOFMEMORY.
       supported: process.platform === 'win32' && Number(os.release().split('.')[2] || 0) >= 22000,
+      excludeSupported: false, // уточняется через proc-audio:probe
       osRelease: os.release(),
     };
+  });
+
+  ipcMain.handle('proc-audio:probe-exclude', async () => {
+    const ok = await probeExclude();
+    try {
+      logLine('main', 'proc-audio exclude supported:', ok);
+    } catch {
+      /* ignore */
+    }
+    return ok;
   });
 
   ipcMain.handle('proc-audio:list', async () => {
@@ -427,10 +482,11 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('proc-audio:start', async (event, pid) => {
+  ipcMain.handle('proc-audio:start', async (event, arg) => {
     const exe = helperPath();
     if (!exe) return { ok: false, error: 'хелпер не найден' };
-    const target = Number(pid) || 0;
+    const exclude = !!(arg && arg.exclude);
+    const target = exclude ? process.pid : Number(arg && arg.pid ? arg.pid : arg) || 0;
     if (!target) return { ok: false, error: 'не выбран процесс' };
     if (procAudio.child) {
       try {
@@ -441,7 +497,8 @@ function registerIpc() {
       procAudio.child = null;
     }
     try {
-      const child = spawn(exe, ['--pid', String(target)], { windowsHide: true });
+      const args = exclude ? ['--exclude', String(target)] : ['--pid', String(target)];
+      const child = spawn(exe, args, { windowsHide: true });
       procAudio.child = child;
       procAudio.target = target;
       procAudio.sender = event.sender;

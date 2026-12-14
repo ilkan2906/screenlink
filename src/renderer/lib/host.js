@@ -956,8 +956,31 @@
     const withSystem = !!opts.systemAudio && SL.info.audioLoopback !== false;
     // Звук отдельного приложения (Windows 11+): берём дорожку из нативного хелпера.
     const appPid = Number(opts.audioAppPid) || 0;
+    const mode = opts.audioMode || '';
+    const excludeOwn = !!opts.audioExcludeOwn || mode === 'exclude';
+    const audioDeviceId = opts.audioDeviceId || '';
     let procTrack = null;
-    if (appPid && SL.ProcAudio) {
+    if (mode === 'device' && audioDeviceId) {
+      try {
+        const m = await navigator.mediaDevices.getUserMedia({
+          audio: { deviceId: { exact: audioDeviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          video: false,
+        });
+        procTrack = m.getAudioTracks()[0] || null;
+        if (SL.log) SL.log('[host] audio device source', audioDeviceId);
+      } catch (err) {
+        if (SL.log) SL.log('[host] audio device failed', String((err && err.message) || err));
+        SL.toast('Не удалось открыть аудиоустройство — будет системный звук', 'warn', 5000);
+      }
+    } else if (excludeOwn && SL.ProcAudio && SL.ProcAudio.startExclude) {
+      try {
+        procTrack = await SL.ProcAudio.startExclude();
+        if (SL.log) SL.log('[host] system audio without our app (exclude mode)');
+      } catch (err) {
+        if (SL.log) SL.log('[host] exclude audio failed', String((err && err.message) || err));
+        SL.toast('Режим «без эха» недоступен — будет обычный системный звук', 'warn', 5000);
+      }
+    } else if (appPid && SL.ProcAudio) {
       try {
         procTrack = await SL.ProcAudio.start(appPid);
         if (SL.log) SL.log('[host] process audio started', appPid);
@@ -980,7 +1003,7 @@
     }
 
     if (procTrack) {
-      list.push({ role: 'system', label: 'Звук приложения', track: procTrack });
+      list.push({ role: 'system', label: excludeOwn ? 'Звук системы (без ScreenLink)' : 'Звук приложения', track: procTrack });
       systemAdded = true;
     }
 
