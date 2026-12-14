@@ -173,12 +173,12 @@ struct ActivationHandler : public IActivateAudioInterfaceCompletionHandler {
   ULONG STDMETHODCALLTYPE Release() override { return 1; }
 };
 
-static HRESULT activateProcessLoopback(DWORD pid, IAudioClient **client) {
+static HRESULT activateProcessLoopback(DWORD pid, PROCESS_LOOPBACK_MODE mode, IAudioClient **client) {
   AUDIOCLIENT_ACTIVATION_PARAMS params;
   ZeroMemory(&params, sizeof(params));
   params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
   params.ProcessLoopbackParams.TargetProcessId = pid;
-  params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+  params.ProcessLoopbackParams.ProcessLoopbackMode = mode;
 
   PROPVARIANT prop;
   PropVariantInit(&prop);
@@ -190,6 +190,7 @@ static HRESULT activateProcessLoopback(DWORD pid, IAudioClient **client) {
   IActivateAudioInterfaceAsyncOperation *op = nullptr;
   HRESULT hr = ActivateAudioInterfaceAsync(
       VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &prop, handler, &op);
+  if (FAILED(hr)) fprintf(stderr, "ActivateAudioInterfaceAsync hr=0x%08lx\n", (unsigned long)hr);
 
   if (SUCCEEDED(hr)) {
     WaitForSingleObject(handler->done, 5000);
@@ -207,9 +208,9 @@ static HRESULT activateProcessLoopback(DWORD pid, IAudioClient **client) {
   return hr;
 }
 
-static int captureProcess(DWORD pid) {
+static int captureProcess(DWORD pid, PROCESS_LOOPBACK_MODE mode) {
   IAudioClient *client = nullptr;
-  HRESULT hr = activateProcessLoopback(pid, &client);
+  HRESULT hr = activateProcessLoopback(pid, mode, &client);
   if (FAILED(hr) || !client) {
     char msg[512] = {0};
     FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, (DWORD)hr, 0, msg,
@@ -288,16 +289,22 @@ int main(int argc, char **argv) {
   int code = SL_EXIT_USAGE;
   bool listed = false;
   DWORD pid = 0;
+  PROCESS_LOOPBACK_MODE mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--list") == 0) {
       code = listProcesses();
       listed = true;
     } else if (strcmp(argv[i], "--pid") == 0 && i + 1 < argc) {
       pid = (DWORD)strtoul(argv[i + 1], nullptr, 10);
+      mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+      i++;
+    } else if (strcmp(argv[i], "--exclude") == 0 && i + 1 < argc) {
+      pid = (DWORD)strtoul(argv[i + 1], nullptr, 10);
+      mode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
       i++;
     }
   }
-  if (!listed && pid) code = captureProcess(pid);
+  if (!listed && pid) code = captureProcess(pid, mode);
   if (!listed && !pid) fprintf(stderr, "usage: helper.exe --list | --pid <pid>\n");
   CoUninitialize();
   return code;
