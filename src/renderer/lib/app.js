@@ -2359,6 +2359,7 @@
           requireApproval: !!(($('#set-approve') || {}).checked),
           sounds: !!(($('#set-sounds') || {}).checked),
           pttEnabled: $('#set-ptt').checked,
+          customBitrateKbps: bitrateKbps,
           customBitrateMbps: bitrate,
           closeToTray: $('#set-tray').checked,
           forceRelay: $('#set-relay').checked,
@@ -2654,7 +2655,8 @@
       }
       sel.value = SL.PRESETS[SL.settings.preset] ? SL.settings.preset : '1080p60';
 
-      $('#set-bitrate').value = SL.settings.customBitrateMbps == null ? '' : String(SL.settings.customBitrateMbps);
+      const curKbps = SL.settings.customBitrateKbps || (SL.settings.customBitrateMbps ? Math.round(SL.settings.customBitrateMbps * 1000) : null);
+      $('#set-bitrate').value = curKbps == null ? '' : String(curKbps);
       const audio = $('#set-audio');
       audio.checked = !!SL.settings.shareAudio;
       audio.disabled = SL.info.audioLoopback === false;

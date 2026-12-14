@@ -12,9 +12,9 @@
     // 500 МБ/мес у бесплатного тарифа) — 360p/10fps ≈ 250 кбит/с, ~2 часа на 220 МБ.
     '360p10': { label: '360p · 10 fps (эконом)', short: '360p · 10', w: 640, h: 360, fps: 10, mbps: 0.35 },
     '480p15': { label: '480p · 15 fps (эконом)', short: '480p · 15', w: 854, h: 480, fps: 15, mbps: 0.7 },
-    '720p30': { label: '720p · 30 fps', short: '720p · 30', w: 1280, h: 720, fps: 30, mbps: 4 },
-    '1080p30': { label: '1080p · 30 fps', short: '1080p · 30', w: 1920, h: 1080, fps: 30, mbps: 6 },
-    '1080p60': { label: '1080p · 60 fps', short: '1080p · 60', w: 1920, h: 1080, fps: 60, mbps: 10 },
+    '720p30': { label: '720p · 30 fps', short: '720p · 30', w: 1280, h: 720, fps: 30, mbps: 5 },
+    '1080p30': { label: '1080p · 30 fps', short: '1080p · 30', w: 1920, h: 1080, fps: 30, mbps: 8 },
+    '1080p60': { label: '1080p · 60 fps', short: '1080p · 60', w: 1920, h: 1080, fps: 60, mbps: 12 },
     '1440p60': { label: '1440p · 60 fps', short: '1440p · 60', w: 2560, h: 1440, fps: 60, mbps: 16 },
     '2160p60': { label: '4K · 60 fps', short: '4K · 60', w: 3840, h: 2160, fps: 60, mbps: 28 },
   };
@@ -86,6 +86,13 @@
       console.warn('settings save failed', err);
     }
     return SL.settings;
+  };
+
+  /** Итоговый битрейт в Мбит/с: ручной (кбит/с) или пресет. */
+  SL.bitrateKbpsFor = (preset) => {
+    const kbps = Number(SL.settings.customBitrateKbps);
+    if (kbps > 0) return Math.round(kbps);
+    return Math.round(SL.bitrateFor(preset) * 1000);
   };
 
   SL.bitrateFor = (preset) => {

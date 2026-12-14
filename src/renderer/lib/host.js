@@ -111,7 +111,8 @@
   }
 
   function presetTargetMbps() {
-    return SL.bitrateFor(preset);
+    const kbps = SL.bitrateKbpsFor ? SL.bitrateKbpsFor(preset) : SL.bitrateFor(preset) * 1000;
+    return kbps / 1000;
   }
 
   async function setSenderBudget(sender, mbps) {
