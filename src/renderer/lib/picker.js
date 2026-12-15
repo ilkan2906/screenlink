@@ -180,7 +180,17 @@
     const sel = SL.$('#picker-audio-device');
     if (!sel) return;
     try {
-      const list = await navigator.mediaDevices.enumerateDevices();
+      // Имена устройств скрыты, пока не было доступа к микрофону — берём его на миг.
+      let list = await navigator.mediaDevices.enumerateDevices();
+      if (list.some((d) => d.kind === 'audioinput' && !d.label)) {
+        try {
+          const tmp = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          for (const t of tmp.getTracks()) t.stop();
+          list = await navigator.mediaDevices.enumerateDevices();
+        } catch {
+          /* ignore */
+        }
+      }
       const inputs = list.filter((d) => d.kind === 'audioinput');
       sel.innerHTML = '';
       for (const d of inputs) {
