@@ -190,6 +190,16 @@
         sel.appendChild(o);
       }
       sel.hidden = !inputs.length;
+      // Нашли виртуальный кабель (VB-Audio и подобные) — сразу предлагаем его.
+      const cable = inputs.find((d) => /cable output|vb-audio|virtual cable|стерио микшер|stereo mix/i.test(d.label || ''));
+      const modeSel = SL.$('#picker-audio-mode');
+      if (cable) {
+        if (sel.value !== cable.deviceId) sel.value = cable.deviceId;
+        if (modeSel && modeSel.value === 'system') {
+          modeSel.value = 'device';
+          modeSel.dispatchEvent(new Event('change'));
+        }
+      }
     } catch {
       sel.hidden = true;
     }
