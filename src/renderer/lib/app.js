@@ -2344,7 +2344,10 @@
 
       this.on('#btn-save-settings', 'click', async () => {
         const bitrateRaw = $('#set-bitrate').value.trim();
-        const bitrate = bitrateRaw === '' ? null : Math.min(60, Math.max(1, Number(bitrateRaw) || 0)) || null;
+        // Поле теперь в кбит/с (как в OBS): 300 … 80000
+        const rawKbps = bitrateRaw === '' ? 0 : Number(bitrateRaw) || 0;
+        const bitrateKbps = rawKbps > 0 ? Math.max(300, Math.min(80000, Math.round(rawKbps))) : null;
+        const bitrate = bitrateKbps ? Math.round(bitrateKbps / 100) / 10 : null;
         await SL.saveSettings({
           nickname: $('#set-nick').value.trim().slice(0, 24),
           preset: $('#set-preset').value,

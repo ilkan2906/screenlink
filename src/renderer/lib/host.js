@@ -890,10 +890,17 @@
     } catch {
       /* ignore */
     }
+    // Окончание захвата (окно закрыли/свернули) — останавливаем только показ,
+    // комнату и голос НЕ трогаем. Раньше здесь был Host.stop() — зрителей
+    // выкидывало из комнаты с «Хост закрыл комнату».
     video.addEventListener('ended', () => {
-      if (sources.some((s) => s.track === video)) {
-        SL.toast('Демонстрация остановлена системой', 'warn');
-        SL.Host.stop();
+      if (!sources.some((s) => s.track === video)) return;
+      if (SL.log) SL.log('[host] capture ended — stopping share only');
+      SL.toast('Источник закрыт — показ остановлен, комната осталась', 'warn', 5000);
+      try {
+        SL.Host.stopSharing();
+      } catch (err) {
+        if (SL.log) SL.log('[host] stopSharing failed', String((err && err.message) || err));
       }
     });
     return media;
@@ -916,7 +923,11 @@
     track.addEventListener('ended', () => {
       if (sources.some((s) => s.track === track)) {
         SL.toast('Камера отключена', 'warn');
-        SL.Host.stop();
+        try {
+          SL.Host.stopSharing();
+        } catch {
+          /* ignore */
+        }
       }
     });
     return media;
@@ -968,7 +979,10 @@
           video: false,
         });
         procTrack = m.getAudioTracks()[0] || null;
-        if (SL.log) SL.log('[host] audio device source', audioDeviceId);
+        if (SL.log) {
+          const s = procTrack && procTrack.getSettings ? procTrack.getSettings() : {};
+          SL.log('[host] audio device source', audioDeviceId, 'label=' + ((procTrack && procTrack.label) || '?'), 'settings=' + JSON.stringify({ ch: s.channelCount, sr: s.sampleRate, mute: procTrack && procTrack.muted, state: procTrack && procTrack.readyState }));
+        }
       } catch (err) {
         if (SL.log) SL.log('[host] audio device failed', String((err && err.message) || err));
         SL.toast('Не удалось открыть аудиоустройство — будет системный звук', 'warn', 5000);
