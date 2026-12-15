@@ -723,7 +723,7 @@
         v.stat.t = now;
       }
       v.stat.fps = fps;
-      updateHostFps(fps);
+      updateHostFps(fps, width, height);
       v.stat.width = width || v.stat.width;
       v.stat.height = height || v.stat.height;
       v.stat.limit = limit;
@@ -753,11 +753,12 @@
     rosterHeartbeat = null;
   }
 
-  function updateHostFps(fps) {
+  function updateHostFps(fps, width, height) {
     const chip = document.getElementById('host-fps-chip');
     if (!chip) return;
     const n = Math.round(Number(fps) || 0);
-    chip.textContent = n > 0 ? n + ' fps' : '— fps';
+    const res = width && height ? width + '×' + height + ' · ' : '';
+    chip.textContent = res + (n > 0 ? n + ' fps' : '— fps');
   }
 
   function startStats() {

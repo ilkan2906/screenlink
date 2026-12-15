@@ -169,7 +169,11 @@
       const devSel = SL.$('#picker-audio-device');
       if (appSel) appSel.hidden = v !== 'app';
       if (devSel) devSel.hidden = v !== 'device';
-      if (v === 'device') loadAudioDevices().catch(() => {});
+      if (v === 'device') loadAudioDevices().then(() => {
+        const dev = SL.$('#picker-audio-device');
+        if (dev && dev.value) probeDeviceLevel(dev.value).catch(() => {});
+      }).catch(() => {});
+      else stopProbe();
       updateFoot();
     };
     if (info && info.excludeSupported) modeSel.value = 'exclude';
@@ -200,6 +204,11 @@
         sel.appendChild(o);
       }
       sel.hidden = !inputs.length;
+      sel.onchange = () => {
+        if (SL.$('#picker-audio-mode') && SL.$('#picker-audio-mode').value === 'device') {
+          probeDeviceLevel(sel.value).catch(() => {});
+        }
+      };
       // Нашли виртуальный кабель (VB-Audio и подобные) — сразу предлагаем его.
       const cable = inputs.find((d) => /cable output|vb-audio|virtual cable|стерио микшер|stereo mix/i.test(d.label || ''));
       const modeSel = SL.$('#picker-audio-mode');
@@ -208,10 +217,73 @@
         if (modeSel && modeSel.value === 'system') {
           modeSel.value = 'device';
           modeSel.dispatchEvent(new Event('change'));
+        } else {
+          probeDeviceLevel(cable.deviceId).catch(() => {});
         }
       }
     } catch {
       sel.hidden = true;
+    }
+  }
+
+  /** Проверка сигнала с выбранного устройства: показываем «звук идёт / тишина». */
+  let probeCtx = null;
+  let probeTimer = null;
+  let probeStream = null;
+
+  async function probeDeviceLevel(deviceId) {
+    const note = SL.$('#picker-audio-note');
+    if (!note) return;
+    stopProbe();
+    note.hidden = false;
+    note.textContent = 'Проверяю сигнал с устройства…';
+    try {
+      probeStream = await navigator.mediaDevices.getUserMedia({
+        audio: { deviceId: { exact: deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        video: false,
+      });
+      probeCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = probeCtx.createMediaStreamSource(probeStream);
+      const an = probeCtx.createAnalyser();
+      an.fftSize = 1024;
+      src.connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let peak = 0;
+      let peaks = 0;
+      probeTimer = setInterval(() => {
+        an.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        const rms = Math.sqrt(sum / buf.length);
+        if (rms > 0.002) peaks++;
+        peak = Math.max(peak, rms);
+        if (peaks > 2) {
+          note.textContent = '✓ Звук идёт с устройства (уровень ' + Math.round(peak * 100) + '%)';
+          note.style.color = '#6ee7b7';
+        } else {
+          note.textContent = 'Тишина на устройстве. Направь игру/браузер в «CABLE Input» в микшере громкости Windows (Параметры → Система → Звук → Микшер громкости)';
+          note.style.color = '#ffcf8a';
+        }
+      }, 250);
+    } catch (err) {
+      note.textContent = 'Не удалось открыть устройство: ' + ((err && err.message) || err);
+    }
+  }
+
+  function stopProbe() {
+    if (probeTimer) clearInterval(probeTimer);
+    probeTimer = null;
+    if (probeStream) {
+      for (const t of probeStream.getTracks()) t.stop();
+      probeStream = null;
+    }
+    if (probeCtx) {
+      try {
+        probeCtx.close();
+      } catch {
+        /* ignore */
+      }
+      probeCtx = null;
     }
   }
 
@@ -495,6 +567,7 @@
   }
 
   function close() {
+    stopProbe();
     stopCameraPreview();
     if (el.modal) el.modal.hidden = true;
   }

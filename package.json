@@ -1,7 +1,7 @@
 {
   "name": "screenlink",
   "productName": "ScreenLink",
-  "version": "1.22.4",
+  "version": "1.23.0",
   "description": "Демонстрация экрана для друзей: выбор экрана или окна, звук системы, P2P без аккаунта.",
   "main": "src/main/main.js",
   "author": {

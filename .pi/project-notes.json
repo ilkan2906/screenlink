@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "notes": [
+    {
+      "id": "recipe-80d102094e2d",
+      "text": "For \"вот мои логи и друга\" these checks worked: cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\fix3.mjs; node --check src\\renderer\\lib\\app.js; node --check src\\renderer\\lib\\host.js; npm run check 2>&1 | Select-Object -Last 1; cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; Get-Process electron -",
+      "tags": [
+        "recipe",
+        "verification"
+      ],
+      "checkedAt": "2026-12-15T19:05:15.057Z",
+      "source": {
+        "kind": "tool",
+        "id": "call_eadf43353a8244e78583bec7",
+        "toolName": "project_verify",
+        "excerpt": "cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\fix3.mjs; node --check src\\renderer\\lib\\app.js; node --check src\\renderer\\lib\\host.js; npm run check 2>&1 | Select-Object -Last 1; cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -For",
+        "fingerprintKind": "none"
+      }
+    }
+  ]
+}
