@@ -177,6 +177,10 @@
       updateFoot();
     };
     if (info && info.excludeSupported) modeSel.value = 'exclude';
+    // Сразу ищем виртуальный кабель: если он есть, переключимся на «с устройства».
+    setTimeout(() => {
+      loadAudioDevices().catch(() => {});
+    }, 50);
   }
 
   /** Устройства ввода как источник звука демонстрации (VB-Cable и т.п.). */
@@ -614,11 +618,20 @@
         return;
       }
 
-      if (st.intent === 'switch' && SL.Host.sharing) {
-        await SL.Host.applySources(payload);
-        SL.toast('Источники обновлены', 'ok', 2200);
-        close();
-        return;
+      // Комната уже есть — меняем источники НА МЕСТЕ. Раньше здесь вызывался
+      // Host.start(), который закрывал комнату и создавал новую с другим кодом:
+      // зрителя выкидывало («вылетает при смене окна»).
+      if (SL.Host.code || SL.Host.sharing) {
+        try {
+          await SL.Host.applySources(payload);
+          SL.toast(SL.Host.sharing ? 'Источники обновлены' : 'Демонстрация началась', 'ok', 2200);
+          close();
+          if (!SL.Host.voiceOnly) SL.showScreen('share');
+          SL.App.renderHost();
+          return;
+        } catch (err) {
+          if (SL.log) SL.log('[picker] applySources failed', String((err && err.message) || err));
+        }
       }
 
       await SL.Host.start({ ...payload, code: st.forceCode });

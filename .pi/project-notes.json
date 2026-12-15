@@ -15,6 +15,32 @@
         "toolName": "project_verify",
         "excerpt": "cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\fix3.mjs; node --check src\\renderer\\lib\\app.js; node --check src\\renderer\\lib\\host.js; npm run check 2>&1 | Select-Object -Last 1; cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -For",
         "fingerprintKind": "none"
+      },
+      "usage": {
+        "applied": 1,
+        "helped": 0,
+        "lastAppliedAt": "2026-12-15T19:30:23.115Z"
+      }
+    },
+    {
+      "id": "recipe-5af408110736",
+      "text": "For \"1 и 3 пункты\" these checks worked: cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\sound-stab.mjs; node --check src\\renderer\\lib\\picker.js; node --check src\\renderer\\lib\\state.js; node --check src\\renderer\\lib\\host.js; npm run check 2>&1 | Select-Object -Last 1; cd \"C:\\САЙТ\\сайт - дем",
+      "tags": [
+        "recipe",
+        "verification"
+      ],
+      "checkedAt": "2026-12-15T19:20:14.861Z",
+      "source": {
+        "kind": "tool",
+        "id": "call_f834b156332b4e34bfe8b905",
+        "toolName": "project_verify",
+        "excerpt": "cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\sound-stab.mjs; node --check src\\renderer\\lib\\picker.js; node --check src\\renderer\\lib\\state.js; node --check src\\renderer\\lib\\host.js; npm run check 2>&1 | Select-Object -Last 1; cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; $env:Path = [System.E",
+        "fingerprintKind": "none"
+      },
+      "usage": {
+        "applied": 1,
+        "helped": 0,
+        "lastAppliedAt": "2026-12-15T19:30:23.115Z"
       }
     }
   ]
