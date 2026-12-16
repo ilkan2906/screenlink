@@ -2205,6 +2205,25 @@
       this.on('#btn-rail-home-watch', 'click', () => { this.leaveRoom(); this.go('home'); });
       this.on('#btn-rail-add-watch', 'click', async () => { await this.go('home'); const b = $('#btn-new-room'); if (b) b.click(); });
       this.on('#btn-voice-diag-viewer', 'click', () => this.showVoiceDiag(true));
+      // Глобальное закрытие любых модалок: крестик [data-close] и клик по фону.
+      if (!this.globalModalClose) {
+        this.globalModalClose = true;
+        document.addEventListener('click', (e) => {
+          const closer = e.target.closest && e.target.closest('[data-close]');
+          if (closer) {
+            const modal = closer.closest('.modal');
+            if (modal) modal.hidden = true;
+            return;
+          }
+          if (e.target.classList && e.target.classList.contains('modal')) e.target.hidden = true;
+        });
+        document.addEventListener('keydown', (e) => {
+          if (e.key !== 'Escape') return;
+          document.querySelectorAll('.modal:not([hidden])').forEach((m) => {
+            m.hidden = true;
+          });
+        });
+      }
       this.wireAvatarAndHotkeys();
       this.on('#btn-turn-check', 'click', () => this.checkTurn());
       this.on('#btn-turn-open', 'click', () =>

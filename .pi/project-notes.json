@@ -17,9 +17,9 @@
         "fingerprintKind": "none"
       },
       "usage": {
-        "applied": 3,
+        "applied": 5,
         "helped": 0,
-        "lastAppliedAt": "2026-12-15T20:29:46.251Z"
+        "lastAppliedAt": "2026-12-16T17:59:45.573Z"
       }
     },
     {
@@ -38,9 +38,9 @@
         "fingerprintKind": "none"
       },
       "usage": {
-        "applied": 3,
+        "applied": 4,
         "helped": 0,
-        "lastAppliedAt": "2026-12-15T20:29:46.251Z"
+        "lastAppliedAt": "2026-12-16T17:59:45.573Z"
       }
     },
     {
@@ -59,9 +59,30 @@
         "fingerprintKind": "none"
       },
       "usage": {
+        "applied": 4,
+        "helped": 0,
+        "lastAppliedAt": "2026-12-16T17:50:35.765Z"
+      }
+    },
+    {
+      "id": "recipe-c4ecbaaaab3b",
+      "text": "For \"https://github.com/LewisOrton/tailremote/releases/tag/v2.1.0?utm_source=t.me/co…\" these checks worked: cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\fix5.mjs; node --check src\\renderer\\lib\\picker.js; node --check src\\renderer\\lib\\host.js; node --check src\\renderer\\lib\\app.js; npm ru",
+      "tags": [
+        "recipe",
+        "verification"
+      ],
+      "checkedAt": "2026-12-16T17:31:58.740Z",
+      "source": {
+        "kind": "tool",
+        "id": "call_f3f9a3c767b8455ab70d24c6",
+        "toolName": "project_verify",
+        "excerpt": "cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\fix5.mjs; node --check src\\renderer\\lib\\picker.js; node --check src\\renderer\\lib\\host.js; node --check src\\renderer\\lib\\app.js; npm run check 2>&1 | Select-Object -Last 1; cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\defs-fix.mjs",
+        "fingerprintKind": "none"
+      },
+      "usage": {
         "applied": 2,
         "helped": 0,
-        "lastAppliedAt": "2026-12-15T20:29:46.251Z"
+        "lastAppliedAt": "2026-12-16T17:59:45.573Z"
       }
     }
   ]
