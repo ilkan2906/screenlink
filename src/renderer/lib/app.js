@@ -246,6 +246,7 @@
       bind('#ctl-camera', () => SL.Picker.openCamera('new'));
       bind('#ctl-mic', () => this.toggleMic());
       bind('#ctl-sound', () => this.toggleMasterMute());
+      bind('#ctl-stop-demo', () => this.stopDemo());
       bind('#ctl-leave', () => this.leaveRoom());
       bind('#ctl-mic-watch', () => this.toggleMic());
       bind('#ctl-sound-watch', () => this.toggleMasterMute());
@@ -1780,6 +1781,18 @@
       }, 500);
     },
 
+    /** Остановить демонстрацию, оставаясь в комнате (голос и чат продолжаются). */
+    async stopDemo() {
+      if (!SL.Host.sharing) return;
+      try {
+        await SL.Host.stopSharing();
+      } catch (err) {
+        if (SL.log) SL.log('[app] stopDemo failed', String((err && err.message) || err));
+      }
+      this.renderHost();
+      SL.toast('Демонстрация остановлена — комната и голос остались', 'info', 3200);
+    },
+
     renderHost() {
       const host = SL.Host;
       const voiceOnly = host.voiceOnly;
@@ -1793,6 +1806,8 @@
       if (title) title.textContent = host.roomName || (voiceOnly ? 'Голосовая комната' : 'Демонстрация');
       const badge = $('#room-badge');
       if (badge && host.roomName) badge.textContent = host.roomName + ' · ' + SL.formatCode(host.code || '');
+      const stopDemoBtn = $('#ctl-stop-demo');
+      if (stopDemoBtn) stopDemoBtn.hidden = !host.sharing;
       const stopBtn = $('#btn-stop-share');
       if (stopBtn) {
         stopBtn.textContent = '';

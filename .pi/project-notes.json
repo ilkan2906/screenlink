@@ -17,9 +17,9 @@
         "fingerprintKind": "none"
       },
       "usage": {
-        "applied": 5,
+        "applied": 6,
         "helped": 0,
-        "lastAppliedAt": "2026-12-16T17:59:45.573Z"
+        "lastAppliedAt": "2026-12-16T19:35:12.033Z"
       }
     },
     {
@@ -80,9 +80,30 @@
         "fingerprintKind": "none"
       },
       "usage": {
-        "applied": 2,
+        "applied": 3,
         "helped": 0,
-        "lastAppliedAt": "2026-12-16T17:59:45.573Z"
+        "lastAppliedAt": "2026-12-16T19:35:12.033Z"
+      }
+    },
+    {
+      "id": "recipe-eec164d6d704",
+      "text": "For \"[2026-12-16T17:52:05.867Z] [main] logs cleared [2026-12-16T17:59:00.977Z] [main…\" these checks worked: cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; npm run check 2>&1 | Select-Object -Last 1; $env:Path = [System.Environment]::GetEnvironmentVariable(\"Path\",\"Machine\") + \";\" + [System.Environment]::Ge",
+      "tags": [
+        "recipe",
+        "verification"
+      ],
+      "checkedAt": "2026-12-16T18:02:08.492Z",
+      "source": {
+        "kind": "tool",
+        "id": "call_a473a5f507724a3681d8ecd9",
+        "toolName": "project_verify",
+        "excerpt": "cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; npm run check 2>&1 | Select-Object -Last 1; $env:Path = [System.Environment]::GetEnvironmentVariable(\"Path\",\"Machine\") + \";\" + [System.Environment]::GetEnvironmentVariable(\"Path\",\"User\"); npm version patch --no-git-tag-version 2>&1 | Select-Object -Last 1; $p",
+        "fingerprintKind": "none"
+      },
+      "usage": {
+        "applied": 1,
+        "helped": 0,
+        "lastAppliedAt": "2026-12-16T19:35:12.033Z"
       }
     }
   ]
