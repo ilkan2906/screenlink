@@ -760,6 +760,155 @@
       }
     },
 
+    /** Уведомление участникам о записи (приходит от хоста). */
+    onRecordNotice(on, by) {
+      const badge = $('#rec-badge');
+      if (badge) {
+        badge.hidden = !on;
+        const t = $('#rec-timer');
+        if (t && on) t.textContent = 'REC';
+      }
+      if (on) SL.toast((by || 'Хост') + ' начал(а) запись комнаты', 'info', 5000);
+    },
+
+    /** Диагностика голоса: ICE, байты, устройства. */
+    async showVoiceDiag(onViewer) {
+      const box = onViewer ? $('#voice-diag-viewer') : $('#voice-diag');
+      if (!box) return;
+      if (!SL.Voice || !SL.Voice.diag) {
+        box.hidden = false;
+        box.textContent = 'Голосовой модуль не запущен';
+        return;
+      }
+      const d = await SL.Voice.diag();
+      const lines = [];
+      lines.push('микрофон: ' + (d.mic ? 'включён' : 'ВЫКЛЮЧЕН') + ' · mute=' + d.muted + ' · тишина=' + d.masterMuted);
+      lines.push('динамики: ' + (d.sinks.length ? d.sinks.join(', ') : 'по умолчанию'));
+      if (!d.peers.length) lines.push('собеседников в голосе нет');
+      for (const p of d.peers) {
+        lines.push('');
+        lines.push('собеседник ' + p.vid);
+        lines.push('  соединение: ' + p.conn + ' / ' + p.ice + (p.conn !== 'connected' ? '  ⚠' : ''));
+        lines.push('  пара: ' + (p.pair || '—') + (p.relay ? ' (через relay)' : ''));
+        lines.push('  пришло: ' + p.bytesIn + ' Б · ушло: ' + p.bytesOut + ' Б');
+        lines.push('  плеер: ' + (p.audioEl ? 'есть' : 'НЕТ') + ' · громкость ' + p.volume + ' · mute=' + p.muted);
+      }
+      box.hidden = false;
+      box.textContent = lines.join('\n');
+      if (SL.log) SL.log('[voice] diag', JSON.stringify({ mic: d.mic, peers: d.peers }));
+      return d;
+    },
+
+    /** Диагностика демонстрации: источник, разрешение, битрейт, звук, зрители. */
+    async showShareDiag(onViewer) {
+      const box = onViewer ? $('#share-diag-viewer') : $('#share-diag');
+      if (!box) return;
+      const lines = [];
+      try {
+        if (onViewer) {
+          const st = SL.Viewer.stats ? SL.Viewer.stats() : null;
+          lines.push('экран: ' + ($('#player') && !$('#player').hidden ? 'показывается' : 'ещё не пришёл'));
+          if (st) {
+            lines.push('кадр: ' + (st.width || 0) + '×' + (st.height || 0) + ' · ' + (st.fps || 0) + ' fps · ' + (st.kbps || 0) + ' кбит/с');
+            lines.push('соединение: ' + (st.connectionState || '?') + ' · получено ' + (st.bytes || 0) + ' Б');
+          }
+        } else if (SL.Host.shareDiag) {
+          const d = await SL.Host.shareDiag();
+          lines.push('источники: ' + d.sources.length);
+          for (const s of d.sources) {
+            lines.push('  ' + s.role + ': ' + s.label + ' · ' + s.trackW + '×' + s.trackH + ' · ' + Math.round(s.fps) + ' fps · ' + s.state);
+          }
+          lines.push('');
+          lines.push('зрители: ' + d.viewers.length);
+          for (const v of d.viewers) {
+            lines.push('  ' + v.nick + ' (' + v.vid + ')');
+            lines.push('    соединение: ' + v.conn + ' / ' + v.ice + (v.conn !== 'connected' ? '  ⚠' : ''));
+            lines.push('    пара: ' + (v.pair || '—') + ' · кадр ' + (v.res || '—') + ' · кадров ' + v.frames + (v.fps ? ' · ' + v.fps + ' fps' : ''));
+            lines.push('    отправлено: ' + Math.round(v.bytes / 1024) + ' КБ');
+            if (v.trackRes) lines.push('    источник: ' + v.trackRes + (v.sendParams ? ' → ' + v.sendParams.maxBitrateKbps + ' кбит/с, масштаб ' + v.sendParams.scale + ', макс ' + v.sendParams.maxFps + ' fps' : ''));
+            lines.push('    звук отправлено: ' + Math.round((v.audioBytes || 0) / 1024) + ' КБ');
+          }
+        } else {
+          lines.push('демонстрация не идёт');
+        }
+      } catch (err) {
+        lines.push('ошибка диагностики: ' + ((err && err.message) || err));
+      }
+      box.hidden = false;
+      box.textContent = lines.join('\n');
+      if (SL.log) SL.log('[share] diag', lines.join(' | '));
+    },
+
+    /** Мастер сети: пошаговая проверка сигнализации, ICE и TURN. */
+    openNetWizard() {
+      const modal = $('#modal-net');
+      if (!modal) return;
+      modal.hidden = false;
+      const log = $('#net-log');
+      if (log && !log.dataset.done) log.textContent = 'Нажми «Проверить сеть»';
+    },
+
+    async runNetWizard() {
+      const log = $('#net-log');
+      const lines = [];
+      const out = (s) => {
+        lines.push(s);
+        if (log) log.textContent = lines.join('\n');
+        if (SL.log) SL.log('[net] ' + s);
+      };
+      out('Шаг 1. Серверы сигнализации');
+      try {
+        const owner = SL.Host.voiceOnly || SL.Host.sharing;
+        const st = owner ? SL.Host.signalState : SL.Viewer.signalState;
+        out('  на связи: ' + (st.online || 0) + ' из ' + (st.total || 0) + ((st.online || 0) > 0 ? '  ✓' : '  ✗'));
+      } catch {
+        out('  не удалось получить состояние');
+      }
+      out('Шаг 2. Локальные адреса (ICE)');
+      try {
+        const types = {};
+        const virtual = new Set();
+        await new Promise(async (resolve) => {
+          const pc = new RTCPeerConnection(SL.pcConfig());
+          pc.createDataChannel('x');
+          pc.onicecandidate = (e) => {
+            if (!e.candidate) return;
+            const m = / typ (host|srflx|prflx|relay)/.exec(e.candidate.candidate || '');
+            if (m) types[m[1]] = (types[m[1]] || 0) + 1;
+            const addr = (e.candidate.candidate || '').split(' ')[4] || '';
+            const vn = SL.virtualNet ? SL.virtualNet(addr) : '';
+            if (vn) virtual.add(vn + ' ' + addr);
+          };
+          try {
+            await pc.setLocalDescription(await pc.createOffer());
+          } catch {
+            /* ignore */
+          }
+          setTimeout(() => {
+            try {
+              pc.close();
+            } catch {
+              /* ignore */
+            }
+            resolve();
+          }, 6000);
+        });
+        out('  host: ' + (types.host || 0) + ' · srflx: ' + (types.srflx || 0) + ' · relay: ' + (types.relay || 0));
+        out(virtual.size ? '  виртуальная сеть: ' + [...virtual].join(', ') + '  ✓' : '  виртуальных сетей не найдено (Radmin/Tailscale не запущены)');
+      } catch (err) {
+        out('  ошибка: ' + ((err && err.message) || err));
+      }
+      out('Шаг 3. TURN');
+      try {
+        const r = await this.checkTurn();
+        out('  ' + (r && r.ok ? 'relay-кандидаты есть ✓' : 'TURN не работает (' + ((r && r.reason) || 'нет') + ')'));
+      } catch (err) {
+        out('  ошибка: ' + ((err && err.message) || err));
+      }
+      if (log) log.dataset.done = '1';
+      return lines.join('\n');
+    },
+
     /** Друзья и личные сообщения. */
     async openFriends() {
       const modal = $('#modal-friends');

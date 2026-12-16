@@ -1207,7 +1207,7 @@
         });
       }
       for (const v of viewers.values()) {
-        const info = { vid: v.vid, nick: v.nick, conn: v.pc.connectionState, ice: v.pc.iceConnectionState, bytes: 0, pair: '', frames: 0, res: '' };
+        const info = { vid: v.vid, nick: v.nick, conn: v.pc.connectionState, ice: v.pc.iceConnectionState, bytes: 0, pair: '', frames: 0, res: '', kbps: 0, fps: 0, sendParams: null, audioBytes: 0 };
         try {
           const rep = await v.pc.getStats();
           const pairs = [];
@@ -1216,6 +1216,10 @@
               info.bytes += r.bytesSent || 0;
               info.frames += r.framesSent || 0;
               info.res = (r.frameWidth || 0) + '×' + (r.frameHeight || 0);
+              if (r.framesPerSecond != null) info.fps = Math.round(r.framesPerSecond);
+            }
+            if (r.type === 'outbound-rtp' && r.kind === 'audio') {
+              info.audioBytes += r.bytesSent || 0;
             }
             if (r.type === 'candidate-pair' && r.state === 'succeeded') pairs.push(r);
           });
@@ -1235,6 +1239,20 @@
               }
             }
           });
+        } catch {
+          /* ignore */
+        }
+        try {
+          const s = videoSenders(v.pc)[0];
+          if (s) {
+            const pr = s.getParameters();
+            const e0 = pr.encodings && pr.encodings[0];
+            info.sendParams = e0
+              ? { maxBitrateKbps: Math.round((e0.maxBitrate || 0) / 1000), scale: e0.scaleResolutionDownBy || 1, maxFps: e0.maxFramerate || 0 }
+              : null;
+            const st = s.track && s.track.getSettings ? s.track.getSettings() : {};
+            info.trackRes = (st.width || 0) + '×' + (st.height || 0);
+          }
         } catch {
           /* ignore */
         }
@@ -1593,7 +1611,14 @@
     async applySources(opts = {}) {
       if (!signal) throw new Error('комната не создана');
       if (!sources.length) return this.startSharing(opts);
-      const next = await buildSources({ ...opts, preset });
+      let next;
+      try {
+        next = await buildSources({ ...opts, preset });
+      } catch (err) {
+        // старые источники не трогаем, комната продолжает работать
+        if (SL.log) SL.log('[host] applySources: capture failed, keeping old sources', String((err && err.message) || err));
+        throw err;
+      }
       const sameShape =
         next.length === sources.length && next.every((s, i) => s.role === sources[i].role);
 

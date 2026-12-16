@@ -17,9 +17,9 @@
         "fingerprintKind": "none"
       },
       "usage": {
-        "applied": 1,
+        "applied": 3,
         "helped": 0,
-        "lastAppliedAt": "2026-12-15T19:30:23.115Z"
+        "lastAppliedAt": "2026-12-15T20:29:46.251Z"
       }
     },
     {
@@ -38,9 +38,30 @@
         "fingerprintKind": "none"
       },
       "usage": {
-        "applied": 1,
+        "applied": 3,
         "helped": 0,
-        "lastAppliedAt": "2026-12-15T19:30:23.115Z"
+        "lastAppliedAt": "2026-12-15T20:29:46.251Z"
+      }
+    },
+    {
+      "id": "recipe-098da0fea395",
+      "text": "For \"друг до сих пор слышит себя, и еще вылетает когда демка окна раздана окном, дру…\" these checks worked: cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\fix4.mjs; node --check src\\renderer\\lib\\picker.js; node --check src\\renderer\\lib\\state.js; npm run check 2>&1 | Select-Object -Last 1;",
+      "tags": [
+        "recipe",
+        "verification"
+      ],
+      "checkedAt": "2026-12-15T19:33:19.292Z",
+      "source": {
+        "kind": "tool",
+        "id": "call_4f10dc7bdec44b3e88c92d5e",
+        "toolName": "project_verify",
+        "excerpt": "cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; node test-output\\fix4.mjs; node --check src\\renderer\\lib\\picker.js; node --check src\\renderer\\lib\\state.js; npm run check 2>&1 | Select-Object -Last 1; cd \"C:\\САЙТ\\сайт - демонстрация экрана\"; $env:Path = [System.Environment]::GetEnvironmentVariable(\"Path\",\"M",
+        "fingerprintKind": "none"
+      },
+      "usage": {
+        "applied": 2,
+        "helped": 0,
+        "lastAppliedAt": "2026-12-15T20:29:46.251Z"
       }
     }
   ]

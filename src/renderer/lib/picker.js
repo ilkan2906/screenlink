@@ -631,6 +631,11 @@
           return;
         } catch (err) {
           if (SL.log) SL.log('[picker] applySources failed', String((err && err.message) || err));
+          // Комнату НЕ трогаем: раньше после ошибки код шёл в Host.start(),
+          // который закрывал комнату и выкидывал зрителя.
+          SL.toast('Не удалось сменить источник: ' + ((err && err.message) || err) + '. Комната осталась.', 'error', 6000);
+          close();
+          return; // комнату не трогаем
         }
       }
 
